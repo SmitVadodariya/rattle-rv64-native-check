@@ -61,7 +61,7 @@ phase=compile-independently-relocated-checked-overflow
 python3 - <<'PY'
 from pathlib import Path
 old = Path('build/capsule/width-overflow.rt').read_bytes()
-assert old.startswith(b'#![dialect(Rust)]\n')
+assert old.count(b'#![dialect(Rust)]\n') == 1
 Path('build/capsule/width-relocated.rt').write_bytes(old.replace(b'#![dialect(Rust)]\n', b'#![dialect(Rust)]\n\n\n\n\n\n\n\n\n\n\n\n', 1))
 PY
 step "$compiler" "$stage" width_mixed mir "${native_args[@]}" build/capsule/width-relocated.rt
