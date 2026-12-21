@@ -69,7 +69,7 @@ static void note(int s){
     (void)s;
     int saved=errno;
     handler_seen=1;
-    (void)write(sig_report_fd,"S",1); /* sync byte, separate control fd */
+    if(write(sig_report_fd,"S",1)!=1)_exit(65); /* sync byte, separate control fd */
     errno=saved;
 }
 static void actual_eintr(void){
