@@ -1,0 +1,7 @@
+Linux riscv64
+5.10.113-scw1
+isa		: rv64imafdcsu
+mmu		: sv39
+Scaleway EM-RV1-C4M16S128-A
+scaleway,em-rv1-c4m16s128-a
+thead,th1520

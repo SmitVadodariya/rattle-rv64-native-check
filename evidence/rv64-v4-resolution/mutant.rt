@@ -1,0 +1,19 @@
+// Distinct explicitly-total ABI witness; finite scalar comparisons and no pointer/runtime capability.
+#[total]
+fn add_lanes(a: u64, b: u8, c: u64, d: u32, e: u64, f: u8, g: u64, h: u32, i: u64) -> u64 {
+    if a != 0x8000000000000001 { return 0; }
+    if b != 0x81 { return 0; }
+    if c != 0x100000000000053 { return 0; }
+    if d != 0x80000001 { return 0; }
+    if e != 0x200000000000077 { return 0; }
+    if f != 0xff { return 0; }
+    if g != 0x300000000000079 { return 0; }
+    if h != 0xffffffff { return 0; }
+    i
+}
+
+#[total]
+fn main() -> u8 {
+    let got = add_lanes(0x8000000000000001, 0x81, 0x100000000000053, 0x80000001, 0x200000000000077, 0xff, 0x300000000000079, 0xffffffff, 0x400000000000056);
+    if got == 0x0400000000000055 { 73 } else { 91 }
+}

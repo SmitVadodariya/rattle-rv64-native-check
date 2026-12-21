@@ -1,0 +1,10 @@
+unit=std foreign=0
+resolved-function id=18098866507862808553 name=std::rt::enter_main parameters=[Unit] result=Unit
+assign-depth=0 dst=2 typed=StaticPointer(ItemId { hash: 18296292993830805275 })
+assign-depth=0 dst=1 typed=AddressOf(Place { pointer: Copy(2), ty: Term(0), projections: [] })
+call-depth=0 dst=3 typed=Function(ItemId { hash: 9463513108317123506 }, []) argc=1
+resolved-function id=7110896757933255108 name=std::rt::leave_main parameters=[Int(U8)] result=Int(U8)
+assign-depth=0 dst=3 typed=StaticPointer(ItemId { hash: 18296292993830805275 })
+assign-depth=0 dst=2 typed=AddressOf(Place { pointer: Copy(3), ty: Term(0), projections: [] })
+call-depth=0 dst=4 typed=Function(ItemId { hash: 10677673008247519158 }, []) argc=1
+assign-depth=0 dst=1 typed=Operand(Copy(0))

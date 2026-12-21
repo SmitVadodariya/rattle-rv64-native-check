@@ -1,0 +1,218 @@
+// Isolated RV64 Linux LP64D typed fixed-width integer call closure.
+// Read-only design reference: Wasm K27 a30a7ccd9cae2e694ea4990218b87964f4d81a2b.
+// The rebuilt x86-hosted reader consumes binary typed MIR only, no Wasm/exported JSON.
+#![dialect(Rust)]
+use cli::{disk, header::Kind};
+use codegen::Unit;
+use limits::CompilationConfig;
+use mir::{BinaryOp, Body, Declaration, Entry, FunctionRef, IntTy, List, Mode, Operand, Rvalue, Statement, Term, Ty};
+use mir_library::Foreign;
+
+#[unconfined]
+fn ty(t: Ty) -> Result<String,String> {
+    let n=match t {
+                Ty::Unit=>"unit", Ty::Bool=>"bool", Ty::Int(IntTy::U8)=>"u8",
+                Ty::Int(IntTy::U32)=>"u32", Ty::Int(IntTy::U64)=>"u64",
+                Ty::NonNull=>"nonnull", Ty::RawPointer=>"raw_pointer",
+                Ty::Usize=>"uword", Ty::Int(IntTy::I32)=>"i32",
+                _=>return Err(String::from("v4 excludes scalar type")),
+    };
+    Ok(format!("\"{n}\""))
+}
+
+#[unconfined]
+fn operand(op: Operand) -> Result<String,String> {
+    match op {
+        Operand::Copy(i)=>Ok(format!("{{\"copy\":{i}}}")),
+        Operand::Constant(t, b)=>{
+            if !matches!(t,Ty::Unit | Ty::Bool | Ty::Int(IntTy::U8) | Ty::Int(IntTy::U32) | Ty::Int(IntTy::U64)) {
+                return Err(String::from("v4 excludes operand type"));
+            }
+            let t=ty(t)?;
+            Ok(format!("{{\"const\":{{\"type\":{t},\"bits\":\"{b}\"}}}}"))
+        }
+        _=>Err(String::from("v4 excludes operand")),
+    }
+}
+
+#[unconfined]
+fn operands(l: List<'_,Operand>) -> Result<String,String> {
+    if l.len()>16 {return Err(String::from("v4 excludes operand count"));}
+    let mut s=String::new();
+    for el in l {
+        if !s.is_empty(){s.push(',');}
+        s.push_str(operand(el)?.as_str());
+    }
+    Ok(s)
+}
+
+#[unconfined]
+fn value(x: Rvalue<'_>) -> Result<String,String> {
+    match x {
+        Rvalue::Operand(o)=>{let o=operand(o)?;Ok(format!("{{\"op\":\"operand\",\"value\":{o}}}"))},
+        Rvalue::Binary(o,t,l,r)=>{
+            let op=match o {
+                BinaryOp::Add(Mode::Strict)=>"add_strict",
+                BinaryOp::Add(Mode::Wrapping)=>"add_wrap", BinaryOp::Div(Mode::Strict)=>"div_strict",
+                BinaryOp::Lt=>"lt", BinaryOp::Le=>"le", BinaryOp::Eq=>"eq", BinaryOp::Ne=>"ne", BinaryOp::Gt=>"gt", BinaryOp::Ge=>"ge", BinaryOp::Sub(Mode::Strict)=>"sub_strict",
+                _=>return Err(String::from("v4 excludes binary operation")),
+            };
+            let t=ty(t)?;let l=operand(l)?;let r=operand(r)?;
+            Ok(format!("{{\"op\":\"{op}\",\"type\":{t},\"lhs\":{l},\"rhs\":{r}}}"))
+        }
+        Rvalue::Cast(s,t,v)=>{let s=ty(s)?;let t=ty(t)?;let a=operand(v)?;Ok(format!("{{\"op\":\"cast\",\"from\":{s},\"to\":{t},\"value\":{a}}}"))},
+        unhandled=>Err(format!("v4 excludes rvalue: {unhandled:?}"))
+    }
+}
+
+#[unconfined]
+fn body(items: Body<'_>, depth: u32, count: &mut u32) -> Result<(),String> {
+    if depth>16 { return Err(String::from("v4 scope depth")); }
+    for st in items {
+        *count += 1;
+        if *count>512 { return Err(String::from("v4 statement budget")); }
+        match st {
+            Statement::Assign(d,v)=>{let v=value(v)?;println!("{{\"op\":\"assign\",\"dst\":{d},\"value\":{v}}}");}
+            Statement::Call(d,FunctionRef::Function(f,g),a) if g.len()==0 && a.len()<=9=>{
+                let id=f.to_bits();let a=operands(a)?;
+                println!("{{\"op\":\"direct_call\",\"dst\":{d},\"callee\":\"{id}\",\"args\":[{a}],\"generic_args\":[]}}");
+            },
+            Statement::Block(b)=>{println!("{{\"op\":\"block\"}}");body(b,depth+1,count)?;println!("{{\"op\":\"end_block\"}}");}
+            Statement::Cond(v,a,b)=>{
+                let v=operand(v)?;
+                println!("{{\"op\":\"cond\",\"test\":{v}}}");
+                body(a,depth+1,count)?;
+                println!("{{\"op\":\"else\"}}");
+                body(b,depth+1,count)?;
+                println!("{{\"op\":\"end_cond\"}}");
+            },
+            Statement::Exit(d)=>println!("{{\"op\":\"exit\",\"depth\":{d}}}"),
+            Statement::Return(x)=>{let x=operand(x)?;println!("{{\"op\":\"return\",\"value\":{x}}}");}
+            _=>return Err(String::from("v4 excludes statement/call")),
+        }
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn run(args: &[String]) -> Result<(),String> {
+    if args[1].as_str()!="rv64-linux-lp64d" {return Err(String::from("unrecognized RV64 v4 target"));}
+    let selector=args[3].as_str();
+    if selector.is_empty() || selector.len()>128 ||
+       !selector.as_bytes().iter().all(|b| b.is_ascii_alphanumeric() || *b==b'_' || *b==b':') {
+        return Err(String::from("bad v4 selector"));
+    }
+    let (_, (unit, foreign))=disk::read_with_limits::<(Unit,Foreign)>(
+        args[2].as_str(),Kind::Mir,CompilationConfig::default())?;
+    if foreign.names().len()!=0{return Err(String::from("v4 excludes foreign symbols"));}
+    for found in unit.functions() {
+        if found.name().as_str()!=selector {continue;}
+        let f=found.item().get();
+        for p in f.parameters.clone() {
+            if matches!(p,Ty::NonNull | Ty::RawPointer) {return Err(String::from("v4 cannot infer borrow ownership"));}
+            if !matches!(p,Ty::Int(IntTy::U8) | Ty::Int(IntTy::U32) | Ty::Int(IntTy::U64)) {return Err(String::from("RV64 v4 admits only by-value u8/u32/u64 parameters"));}
+        }
+        if f.parameters.len()>9 || f.variables.len()>96 || f.generics.parameter_count!=0 ||
+           f.generics.terms.len()>16 || !matches!(f.entry,Entry::Start) {
+            let p=f.parameters.len();let v=f.variables.len();let g=f.generics.parameter_count;let t=f.generics.terms.len();
+            return Err(format!("v4 excludes call ABI: parameters={p} variables={v} generics={g} terms={t}"));
+        }
+        // Bound inert metadata; body visitors below never resolve terms.
+        // Actual runtime parameter/result/operand/operation types must be concrete.
+        // No Ty::Term may enter emitted executable expressions, and a generic
+        // call with any runtime type arguments is still rejected.
+        let mut metadata=String::new();
+        for term in f.generics.terms.clone() {
+            let label=match term {
+                Term::Type(_)=>"type", Term::Impl(_,_)=>"impl", Term::Named(_,_)=>"named",
+                Term::Part(_,_)=>"part", Term::Const(_)=>"const", Term::Apply(_,_)=>"apply",
+                _=>return Err(String::from("v4 excludes aggregate/incompatible term metadata")),
+            };
+            if !metadata.is_empty() {metadata.push(',');}
+            metadata.push_str(format!("\"{label}\"").as_str());
+        }
+        let i=found.id().to_bits();let n=f.variables.len();let t=f.parameters.len();let r=ty(f.result)?;
+        if matches!(f.result,Ty::NonNull | Ty::RawPointer) {return Err(String::from("v4 cannot claim pointer result ownership"));}
+        if !matches!(f.result,Ty::Int(IntTy::U8) | Ty::Int(IntTy::U32) | Ty::Int(IntTy::U64)) {return Err(String::from("RV64 v4 admits only u8/u32/u64 result"));}
+        println!("{{\"wire\":\"rattle.typed-mir\",\"version\":4,\"target\":\"rv64-linux-lp64d\",\"pointer_bits\":64,\"byte_order\":\"little\",\"kind\":\"function\",\"name\":\"{selector}\",\"item_id\":\"{i}\",\"result\":{r},\"locals\":{n},\"parameters\":{t},\"inert_terms\":[{metadata}]}}");
+        for x in f.parameters {let x=ty(x)?;println!("{{\"parameter\":{x},\"mode\":\"copy_scalar\"}}");}
+        for x in f.variables {
+            let x=match x {Ty::Term(_)=>String::from("\"opaque_term\""),_=>ty(x)?};
+            println!("{{\"local\":{x}}}");
+        }
+        let mut count=0;body(f.body,0,&mut count)?;
+        println!("{{\"complete\":{count}}}");
+        return Ok(());
+    }
+    Err(String::from("v4 function selector not found"))
+}
+
+
+#[unconfined]
+fn trace(st: Body<'_>,depth:u32,count:&mut u32) -> Result<(),String> {
+    if depth>8 {return Err(String::from("diagnostic recursion cap"));}
+    for s in st {
+        *count+=1;
+        if *count>128 {return Err(String::from("diagnostic statement cap"));}
+        match s {
+            Statement::Block(body) => trace(body,depth+1,count)?,
+            Statement::Cond(value,a,b) => {
+                println!("cond-depth={depth} operand={value:?}");
+                trace(a,depth+1,count)?;
+                trace(b,depth+1,count)?;
+            },
+            Statement::Assign(dst,value)=>println!("assign-depth={depth} dst={dst} typed={value:?}"),
+            Statement::Call(dst,f,a)=>{
+                let n=a.len();
+                println!("call-depth={depth} dst={dst} typed={f:?} argc={n}");
+            },
+            _=>(),
+        }
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn resolve(args: &[String]) -> Result<(),String> {
+    let label=args[3].as_str();
+    let (_, (unit, foreign))=disk::read_with_limits::<(Unit,Foreign)>(
+       args[2].as_str(),Kind::Mir,CompilationConfig::default())?;
+    let foreign=foreign.names().len();
+    println!("unit={label} foreign={foreign}");
+    for found in unit.declarations() {
+        let id=found.id().to_bits();
+        if id != 17347336592707379144 {continue;}
+        let n=found.name().as_str();
+        match found.item().get() {
+            Declaration::Static(s)=> {
+                let rw=s.writable;
+                let ty=s.ty;
+                let initial=s.initial;
+                let terms=s.terms.len();
+                println!("resolved-static id={id} name={n} writable={rw} type={ty:?} terms={terms} initial={initial:?}");
+                for t in s.terms { println!("resolved-static-type-term {t:?}"); }
+            },
+            other=>println!("same-id-nonstatic id={id} name={n} declaration={other:?}"),
+        }
+    }
+    for found in unit.functions() {
+        let id=found.id().to_bits();
+        if !matches!(id,18098866507862808553|7110896757933255108|2466604359787714382|2483081117579014608){continue;}
+        let nm=found.name().as_str();
+        let f=found.item().get();
+        let ps=f.parameters;
+        let result=f.result;
+        println!("resolved-function id={id} name={nm} parameters={ps:?} result={result:?}");
+        let mut count=0;
+        trace(f.body,0,&mut count)?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let args: Vec<String>=std::env::args().collect();
+    if args.len()!=4{return 2;}
+    let result=if args[1].as_str()=="resolve-v4" { resolve(args.as_slice()) } else { run(args.as_slice()) };
+    match result {Ok(())=>0,Err(e)=>{eprintln!("{e}");2}}
+}

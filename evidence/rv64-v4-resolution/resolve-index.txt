@@ -1,0 +1,3 @@
+resolved-static id=17347336592707379144 name=width_mixed::file-path-0 writable=false type=Term(0) terms=1 initial=Aggregate(Term(0), 0, ..)
+resolved-function id=18098866507862808553 name=std::rt::enter_main parameters=[Unit] result=Unit
+resolved-function id=7110896757933255108 name=std::rt::leave_main parameters=[Int(U8)] result=Int(U8)

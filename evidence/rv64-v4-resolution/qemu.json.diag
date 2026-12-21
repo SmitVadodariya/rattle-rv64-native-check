@@ -1,0 +1,22 @@
+{
+  "mutant": {
+    "stderr": "",
+    "stderr_bytes": 0
+  },
+  "observe-mutant": {
+    "stderr": "",
+    "stderr_bytes": 0
+  },
+  "observe-original": {
+    "stderr": "",
+    "stderr_bytes": 0
+  },
+  "original": {
+    "stderr": "",
+    "stderr_bytes": 0
+  },
+  "wrong-stack": {
+    "stderr": "",
+    "stderr_bytes": 0
+  }
+}
