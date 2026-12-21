@@ -1,0 +1,63 @@
+direct_exec=true typed_cross_crate_call=true c_record_bytes=5 generic_rv64_backend=false rv64_hosted_compiler=false
+{
+  "bad_root_before_init": {
+    "dynamic_loader": false,
+    "elf_flags": 5,
+    "elf_sha256": "6f268c54595f58f2aa68a4d574e13e99270157cde9c27aed09c72790f339a4df",
+    "entry": 65768,
+    "exit": -5,
+    "negative_only": true,
+    "stdout_bytes": 0,
+    "width": 64
+  },
+  "geometry": {
+    "dynamic_loader": false,
+    "elf_flags": 5,
+    "elf_sha256": "c81be35adfae40241951def19bddee182563d9b66372b8fa5cb3e21eae67eb82",
+    "entry": 65824,
+    "exit": 0,
+    "negative_only": false,
+    "stdout_bytes": 0,
+    "width": 64
+  },
+  "mutant": {
+    "dynamic_loader": false,
+    "elf_flags": 5,
+    "elf_sha256": "981f071c34f249f8cd662567995923dd16080e174436de75180ede11f158247b",
+    "entry": 65768,
+    "exit": 1,
+    "negative_only": false,
+    "stdout_bytes": 0,
+    "width": 64
+  },
+  "oob_u64": {
+    "dynamic_loader": false,
+    "elf_flags": 5,
+    "elf_sha256": "63eed6bfd78efbb7bfeafaa9dea6bb07a039a3a49b4f242b016e3db85298240e",
+    "entry": 65768,
+    "exit": -5,
+    "negative_only": true,
+    "stdout_bytes": 0,
+    "width": 64
+  },
+  "original": {
+    "dynamic_loader": false,
+    "elf_flags": 5,
+    "elf_sha256": "5e3a24a707157664df20a48ca032c021bf396b0dff0199f81476b0b2fecb1ffc",
+    "entry": 65768,
+    "exit": 0,
+    "negative_only": false,
+    "stdout_bytes": 0,
+    "width": 64
+  },
+  "strict_u8_overflow": {
+    "dynamic_loader": false,
+    "elf_flags": 5,
+    "elf_sha256": "7a434f27e4d084417a68d7bd2589ae8cad9bf94146552cec80d7aae2b378ea26",
+    "entry": 65768,
+    "exit": -5,
+    "negative_only": true,
+    "stdout_bytes": 0,
+    "width": 64
+  }
+}

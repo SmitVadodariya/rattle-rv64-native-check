@@ -1,0 +1,26 @@
+{
+  "bad_root_before_init": {
+    "stderr": "",
+    "stderr_bytes": 0
+  },
+  "geometry": {
+    "stderr": "",
+    "stderr_bytes": 0
+  },
+  "mutant": {
+    "stderr": "",
+    "stderr_bytes": 0
+  },
+  "oob_u64": {
+    "stderr": "",
+    "stderr_bytes": 0
+  },
+  "original": {
+    "stderr": "",
+    "stderr_bytes": 0
+  },
+  "strict_u8_overflow": {
+    "stderr": "",
+    "stderr_bytes": 0
+  }
+}

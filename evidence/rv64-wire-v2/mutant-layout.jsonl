@@ -1,0 +1,7 @@
+{"wire":"rattle.typed-mir","version":2,"target":"rv64-linux-lp64d","pointer_bits":64,"byte_order":"little","kind":"layout","name":"records::Record","item_id":"16799952813525644004","align_request":1,"tagged":false,"order":"implicit-byte-order"}
+{"field":"u8"}
+{"field":"u8"}
+{"field":"u8"}
+{"field":"u8"}
+{"field":"u8"}
+{"complete":5}
