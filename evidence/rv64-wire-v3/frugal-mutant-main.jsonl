@@ -1,0 +1,13 @@
+{"wire":"rattle.typed-mir","version":3,"target":"rv64-linux-lp64d","pointer_bits":64,"byte_order":"little","kind":"function","name":"frugal::main","item_id":"9092637590012669649","result":"u8","locals":9,"parameters":0}
+{"local":"u8"}
+{"local":"nonnull"}
+{"local":"nonnull"}
+{"local":"uword"}
+{"local":"u32"}
+{"local":"unit"}
+{"local":"raw_pointer"}
+{"local":"nonnull"}
+{"local":"nonnull"}
+{"op":"direct_call","dst":0,"callee":"2995422880066207725","args":[{"const":{"type":"u8","bits":"80"}}],"generic_args":[]}
+{"op":"return","value":{"copy":0}}
+{"complete":2}

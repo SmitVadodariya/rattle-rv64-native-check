@@ -1,0 +1,34 @@
+{
+  "abi-probe": {
+    "elf_flags": 5,
+    "elf_sha256": "9f270b2f1560e346f31b6482c7d593dc75a8983a36999b26ec321ec25110b983",
+    "entry": 65768,
+    "status": 0,
+    "stderr": 0,
+    "stdout": 0
+  },
+  "frugal-mutant": {
+    "elf_flags": 5,
+    "elf_sha256": "27b2a43d9f2499416ea848a4bc7f36db042feee4646798771e0953bf7e087df9",
+    "entry": 65768,
+    "status": 40,
+    "stderr": 0,
+    "stdout": 0
+  },
+  "frugal-original": {
+    "elf_flags": 5,
+    "elf_sha256": "0ecdefe04daf7c4e9c4d75165c095d057ce35f1b9825a0e85ac322b7fe4db2c9",
+    "entry": 65768,
+    "status": 42,
+    "stderr": 0,
+    "stdout": 0
+  },
+  "levels": {
+    "elf_flags": 5,
+    "elf_sha256": "d9a7c5766c3e881fadccf7aa97ba98b663a060d8644f300c400802ab0dc85b7f",
+    "entry": 65768,
+    "status": 7,
+    "stderr": 0,
+    "stdout": 0
+  }
+}

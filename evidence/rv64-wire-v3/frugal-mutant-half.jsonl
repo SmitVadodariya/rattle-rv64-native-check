@@ -1,0 +1,14 @@
+{"wire":"rattle.typed-mir","version":3,"target":"rv64-linux-lp64d","pointer_bits":64,"byte_order":"little","kind":"function","name":"frugal::half","item_id":"2995422880066207725","result":"u8","locals":9,"parameters":1}
+{"parameter":"u8","mode":"copy_scalar"}
+{"local":"u8"}
+{"local":"nonnull"}
+{"local":"nonnull"}
+{"local":"uword"}
+{"local":"u32"}
+{"local":"unit"}
+{"local":"raw_pointer"}
+{"local":"nonnull"}
+{"local":"nonnull"}
+{"op":"assign","dst":1,"value":{"op":"div_strict","type":"u8","lhs":{"copy":0},"rhs":{"const":{"type":"u8","bits":"2"}}}}
+{"op":"return","value":{"copy":1}}
+{"complete":2}

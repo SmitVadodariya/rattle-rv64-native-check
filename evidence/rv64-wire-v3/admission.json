@@ -1,0 +1,217 @@
+{
+  "closures": {
+    "frugal-mutant": {
+      "functions": [
+        {
+          "calls": [],
+          "item_id": "2995422880066207725",
+          "parameters": [
+            {
+              "mode": "copy_scalar",
+              "type": "u8"
+            }
+          ],
+          "result": "u8",
+          "symbol": "frugal::half"
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "mode": "copy_scalar",
+                  "type": "u8"
+                }
+              ],
+              "callee": "2995422880066207725",
+              "destination": 0,
+              "result": "u8"
+            }
+          ],
+          "item_id": "9092637590012669649",
+          "parameters": [],
+          "result": "u8",
+          "symbol": "frugal::main"
+        }
+      ],
+      "root": "9092637590012669649"
+    },
+    "frugal-original": {
+      "functions": [
+        {
+          "calls": [],
+          "item_id": "2995422880066207725",
+          "parameters": [
+            {
+              "mode": "copy_scalar",
+              "type": "u8"
+            }
+          ],
+          "result": "u8",
+          "symbol": "frugal::half"
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "mode": "copy_scalar",
+                  "type": "u8"
+                }
+              ],
+              "callee": "2995422880066207725",
+              "destination": 0,
+              "result": "u8"
+            }
+          ],
+          "item_id": "9092637590012669649",
+          "parameters": [],
+          "result": "u8",
+          "symbol": "frugal::main"
+        }
+      ],
+      "root": "9092637590012669649"
+    },
+    "levels": {
+      "functions": [
+        {
+          "calls": [],
+          "item_id": "7466228658086595584",
+          "parameters": [],
+          "result": "u8",
+          "symbol": "inherits::seven"
+        },
+        {
+          "calls": [],
+          "item_id": "4886855817118531417",
+          "parameters": [
+            {
+              "mode": "copy_scalar",
+              "type": "u8"
+            }
+          ],
+          "result": "u8",
+          "symbol": "inherits::same"
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "mode": "copy_scalar",
+                  "type": "u8"
+                }
+              ],
+              "callee": "4886855817118531417",
+              "destination": 1,
+              "result": "u8"
+            }
+          ],
+          "item_id": "12784851134992457848",
+          "parameters": [
+            {
+              "mode": "copy_scalar",
+              "type": "u8"
+            }
+          ],
+          "result": "u8",
+          "symbol": "inherits::keep"
+        },
+        {
+          "calls": [
+            {
+              "args": [],
+              "callee": "7466228658086595584",
+              "destination": 2,
+              "result": "u8"
+            },
+            {
+              "args": [
+                {
+                  "mode": "copy_scalar",
+                  "type": "u8"
+                }
+              ],
+              "callee": "4886855817118531417",
+              "destination": 1,
+              "result": "u8"
+            },
+            {
+              "args": [
+                {
+                  "mode": "copy_scalar",
+                  "type": "u8"
+                }
+              ],
+              "callee": "12784851134992457848",
+              "destination": 0,
+              "result": "u8"
+            }
+          ],
+          "item_id": "12863191670135856992",
+          "parameters": [],
+          "result": "u8",
+          "symbol": "level_app::main"
+        }
+      ],
+      "root": "12863191670135856992"
+    }
+  },
+  "refusals": {
+    "big_endian": "wrong target",
+    "borrowed_formal_tag": "unsupported formal ownership mode",
+    "changed_borrowed.mir": "borrowed.mir provenance mismatch",
+    "changed_borrowed.rejection": "borrowed.rejection provenance mismatch",
+    "changed_export-call-closure.rt": "export-call-closure.rt provenance mismatch",
+    "changed_frugal-mutant-half.jsonl": "frugal-mutant-half.jsonl provenance mismatch",
+    "changed_frugal-mutant-interpreter.status": "frugal-mutant-interpreter.status provenance mismatch",
+    "changed_frugal-mutant-main.jsonl": "frugal-mutant-main.jsonl provenance mismatch",
+    "changed_frugal-mutant-native.status": "frugal-mutant-native.status provenance mismatch",
+    "changed_frugal-mutant.mir": "frugal-mutant.mir provenance mismatch",
+    "changed_frugal-mutant.rt": "frugal-mutant.rt provenance mismatch",
+    "changed_frugal-original-half.jsonl": "frugal-original-half.jsonl provenance mismatch",
+    "changed_frugal-original-interpreter.status": "frugal-original-interpreter.status provenance mismatch",
+    "changed_frugal-original-main.jsonl": "frugal-original-main.jsonl provenance mismatch",
+    "changed_frugal-original-native.status": "frugal-original-native.status provenance mismatch",
+    "changed_frugal-original.mir": "frugal-original.mir provenance mismatch",
+    "changed_frugal-original.rt": "frugal-original.rt provenance mismatch",
+    "changed_levels-app.mir": "levels-app.mir provenance mismatch",
+    "changed_levels-app.rt": "levels-app.rt provenance mismatch",
+    "changed_levels-inherits.mir": "levels-inherits.mir provenance mismatch",
+    "changed_levels-inherits.rt": "levels-inherits.rt provenance mismatch",
+    "changed_levels-interpreter.status": "levels-interpreter.status provenance mismatch",
+    "changed_levels-keep.jsonl": "levels-keep.jsonl provenance mismatch",
+    "changed_levels-main.jsonl": "levels-main.jsonl provenance mismatch",
+    "changed_levels-native.status": "levels-native.status provenance mismatch",
+    "changed_levels-same.jsonl": "levels-same.jsonl provenance mismatch",
+    "changed_levels-seven.jsonl": "levels-seven.jsonl provenance mismatch",
+    "changed_rv64-linux-lp64.rejection": "rv64-linux-lp64.rejection provenance mismatch",
+    "changed_wasm32-wasi-preview1.rejection": "wasm32-wasi-preview1.rejection provenance mismatch",
+    "changed_x86_64-linux.rejection": "x86_64-linux.rejection provenance mismatch",
+    "duplicate_item_id": "packet/name mismatch or duplicate ItemId",
+    "dynamic_call": "unrecognized body op indirect_call",
+    "escaping_pointer_result": "borrow/pointer or non-fixed-width scalar not admitted",
+    "extraneous_unreachable": "unreachable/extraneous packet",
+    "forged_compiler": "untrusted compiler provenance",
+    "forged_oracle": "untrusted native or borrow oracle",
+    "invalid_completed_count": "incomplete typed function",
+    "manifest_pointer32": "closure manifest schema/version/target mismatch",
+    "no_double_float": "wrong target",
+    "opaque_scratch_operand": "borrow/pointer or non-fixed-width scalar not admitted",
+    "partial_packet": "bounded completed compiler packet",
+    "pointer32": "wrong target",
+    "pointer_formal": "borrow/pointer or non-fixed-width scalar not admitted",
+    "read_uninitialized_actual": "copy before dominating initialization",
+    "replaced_reader_elf": "exporter binary mismatch",
+    "self_recursive_item": "unbound or recursive ItemId",
+    "spurious_generic_argument": "not a closed direct call",
+    "target_word_formal": "borrow/pointer or non-fixed-width scalar not admitted",
+    "transitive_cycle": "call-closure cycle",
+    "unknown_item": "unbound or recursive ItemId",
+    "unreviewed_u32_formal": "RV64 proof admits only u8 arguments and results",
+    "unsigned_byte_overflow": "value outside scalar width",
+    "wasm_descriptor": "wrong target",
+    "wrong_actual_type": "callee arity/type mismatch",
+    "wrong_arity": "callee arity/type mismatch"
+  }
+}
