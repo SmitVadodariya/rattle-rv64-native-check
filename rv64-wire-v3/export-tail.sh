@@ -77,7 +77,13 @@ p={'schema':'rattle.rv64.copy-scalar-candidate','version':3,'target':'rv64-linux
    'native_oracle_artifact':17414973965,'native_oracle_sha256':'44ecbf1236b8fc8f7cbb27f1bcca62ef64ecab84ccc2f9ba65bf2ada6610bfed',
    'borrow_control_artifact':17412934715,'borrow_control_sha256':'e554cbb425666147a6a21ff2769506385a2c82e763d966e1cd84e3f3df5d362c'}
 files=[f for f in d.iterdir() if f.suffix in ('.jsonl','.mir','.rt','.status','.rejection')]
-assert len(files)==27,[f.name for f in files]
+packet={f'{k}-{fn}.jsonl' for k in ('frugal-original','frugal-mutant') for fn in ('main','half')}
+packet|={f'levels-{fn}.jsonl' for fn in ('main','keep','same','seven')}
+sources={'frugal-original.rt','frugal-mutant.rt','levels-app.rt','levels-inherits.rt','export-call-closure.rt'}
+binaries={'frugal-original.mir','frugal-mutant.mir','levels-app.mir','levels-inherits.mir','borrowed.mir'}
+statuses={f'{k}-{run}.status' for k in ('frugal-original','frugal-mutant','levels') for run in ('native','interpreter')}
+proofs={f'{k}.rejection' for k in ('borrowed','wasm32-wasi-preview1','x86_64-linux','rv64-linux-lp64')}
+assert {f.name for f in files}==packet|sources|binaries|statuses|proofs,[f.name for f in files]
 p['files']={f.name:sha(f) for f in files}
 (d/'candidate.json').write_text(json.dumps(p,indent=2,sort_keys=True)+'\n')
 print(json.dumps(p,indent=2,sort_keys=True))
