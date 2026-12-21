@@ -1,0 +1,23 @@
+name: RV64 wire read-only public compiler artifact preflight
+on:
+  push:
+    branches: [rv64-wire-v1]
+    paths: ['.github/workflows/rv64-wire-preflight.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  public-input:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Test documented read-only cross-repository public artifact access
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api "repos/SmitVadodariya/rattle/actions/artifacts/17414132040/zip" > input.zip
+          printf '%s  %s\n' '118df2855ca913b0935e574edfc460f9ea0e3a44a1a8ad58e0cafb2d618bdf62' input.zip | sha256sum -c -
