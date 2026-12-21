@@ -37,6 +37,7 @@ for k in original mutant; do
     grep -Fx "returned $expect" "$receipt/$k-interpreter.status"
     test ! -s "$receipt/$k-interpreter.stdout" && test ! -s "$receipt/$k-interpreter.stderr"
     for f in main add_lanes; do
+        phase="typed-export-$k-$f"
         $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$stage/width_mixed.mir" "width_mixed::$f" >"$receipt/$k-$f.part" 2>"$receipt/$k-$f.stderr" ||
             { cat "$receipt/$k-$f.stderr" >&2; exit 1; }
         test ! -s "$receipt/$k-$f.stderr"

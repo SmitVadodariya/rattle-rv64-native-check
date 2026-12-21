@@ -5,7 +5,7 @@
 use cli::{disk, header::Kind};
 use codegen::Unit;
 use limits::CompilationConfig;
-use mir::{BinaryOp, Body, Entry, FunctionRef, IntTy, List, Mode, Operand, Rvalue, Statement, Ty};
+use mir::{BinaryOp, Body, Entry, FunctionRef, IntTy, List, Mode, Operand, Rvalue, Statement, Term, Ty};
 use mir_library::Foreign;
 
 #[unconfined]
@@ -113,8 +113,16 @@ fn run(args: &[String]) -> Result<(),String> {
             if !matches!(p,Ty::Int(IntTy::U8) | Ty::Int(IntTy::U32) | Ty::Int(IntTy::U64)) {return Err(String::from("RV64 v4 admits only by-value u8/u32/u64 parameters"));}
         }
         if f.parameters.len()>9 || f.variables.len()>96 || f.generics.parameter_count!=0 ||
-           f.generics.terms.len()!=0 || !matches!(f.entry,Entry::Start) {
-            return Err(String::from("v4 excludes call ABI"));
+           f.generics.terms.len()>16 || !matches!(f.entry,Entry::Start) {
+            let p=f.parameters.len();let v=f.variables.len();let g=f.generics.parameter_count;let t=f.generics.terms.len();
+            return Err(format!("v4 excludes call ABI: parameters={p} variables={v} generics={g} terms={t}"));
+        }
+        // The fixed-width visitor refuses Ty::Term in operands, locals, parameters,
+        // results and instructions. These scalar type-table entries may be recorded
+        // by the front end for explicit source casts/comparisons, but are inert here.
+        for term in f.generics.terms.clone() {
+            let Term::Type(t)=term else {return Err(String::from("v4 excludes non-scalar term"))};
+            let _=ty(t)?;
         }
         let i=found.id().to_bits();let n=f.variables.len();let t=f.parameters.len();let r=ty(f.result)?;
         if matches!(f.result,Ty::NonNull | Ty::RawPointer) {return Err(String::from("v4 cannot claim pointer result ownership"));}
