@@ -1,0 +1,136 @@
+name: RV64 typed by-value call closure, QEMU then hardware
+on:
+  push:
+    branches: [rv64-wire-v3]
+    paths: ['.github/workflows/rv64-wire-v3.yml', 'rv64-wire-v3/admit.py', 'rv64-wire-v3/cases.py', 'rv64-wire-v3/wire_v3_rv64.py', 'rv64-wire-v3/abi-probe.c', 'rv64-wire-v3/abi-probe.S', 'rv64-wire-v3/verify.py', 'rv64-wire-v3/verify_edges.py', 'rv64-wire-v3/trusted-candidate.json', 'rv64-wire-v3/trusted-candidate.sha256']
+permissions: {}
+jobs:
+  cross:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Materialize only the independently frozen exact RV64 producer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir typed stage
+          gh api 'repos/SmitVadodariya/rattle-rv64-native-check/actions/artifacts/17414769882/zip' >"$RUNNER_TEMP/rv64-v3-producer.zip"
+          printf '%s  %s\n' 'abd7fb6afef0a95a5e68677259812662c2c91a82b6df334e24fca18688a1333f' "$RUNNER_TEMP/rv64-v3-producer.zip" | sha256sum -c -
+          python3 - "$RUNNER_TEMP/rv64-v3-producer.zip" <<'PY'
+          import json,sys
+          from pathlib import Path
+          from zipfile import ZipFile
+          pinned=Path('rv64-wire-v3/trusted-candidate.json').read_bytes()
+          keep=tuple(json.loads(pinned)['files'])+('candidate.json','terminal.tsv','typed-reader-x64.elf')
+          with ZipFile(sys.argv[1]) as z:
+              assert z.read('candidate.json')==pinned and len(z.namelist())==len(set(z.namelist()))
+              for k in keep:
+                  assert '/' not in k and '\\' not in k
+                  i=z.getinfo(k)
+                  assert not i.is_dir() and (i.file_size==66959232 if k=='typed-reader-x64.elf' else 0<i.file_size<262144)
+                  Path('typed',k).write_bytes(z.read(i))
+          PY
+          cat typed/terminal.tsv
+          python3 rv64-wire-v3/admit.py typed stage | tee stage/admission.log
+          cp typed/{*.status,*.jsonl,*.mir,*.rt,*.rejection} stage/
+          cp rv64-wire-v3/{verify.py,trusted-candidate.json} stage/
+      - name: Compile every closure member as a separate RV64 object and verify the real linked call graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu binutils-riscv64-linux-gnu qemu-user-static
+          common=(-march=rv64gc -mabi=lp64d -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-lto -fno-optimize-sibling-calls -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -Wall -Wextra -Werror)
+          link(){
+            riscv64-linux-gnu-gcc "${common[@]}" -nostdlib -nostartfiles -nodefaultlibs -no-pie -static \
+             -Wl,--gc-sections,--build-id=none,-z,noexecstack,-e,_start rv64-wire/exit.S "$@"
+          }
+          for f in stage/*.c; do riscv64-linux-gnu-gcc "${common[@]}" -c "$f" -o "${f%.c}.o"; done
+          for variant in frugal-original frugal-mutant levels; do
+            link stage/"$variant"-*.o -o "stage/$variant.elf"
+          done
+          link rv64-wire-v3/abi-probe.S rv64-wire-v3/abi-probe.c stage/frugal-original-2995422880066207725.o -o stage/abi-probe.elf
+          for b in stage/*.elf; do
+            test -z "$(riscv64-linux-gnu-nm --undefined-only "$b")"
+            readelf -h -l -A "$b" >"$b.info"
+            grep -Eq 'Machine:.*RISC-V' "$b.info"
+            grep -Eq 'Flags:.*double-float ABI' "$b.info"
+            grep -Eq 'Tag_RISCV_stack_align: 16-bytes' "$b.info"
+            python3 -c 'import sys; assert int(sys.argv[1],16)==int(sys.argv[2],16)' \
+              "$(readelf -h "$b" | awk '/Entry point address:/{print $4}')" \
+              "$(riscv64-linux-gnu-nm "$b" | awk '$3=="_start"{print $1}')"
+          done
+          python3 rv64-wire-v3/verify_edges.py stage
+      - name: QEMU verifies all source witnesses and independent LP64D probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 stage/verify.py stage stage/qemu.json "$(command -v qemu-riscv64-static)"
+          cd stage
+          sha256sum *.elf *.elf.info *.status *.c *.jsonl *.mir *.rt *.rejection *.relocations *.disasm \
+            qemu.json admission.json verify.py linked-edges.json trusted-candidate.json > input.sha256
+          printf 'Producer_run=50749188227\nProducer_artifact=17414769882\nProducer_zip=abd7fb6afef0a95a5e68677259812662c2c91a82b6df334e24fca18688a1333f\nBuild=%s\n' "$GITHUB_SHA" > provenance.txt
+          cat input.sha256
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: rv64-typed-copy-closure-cross
+          path: stage/
+          if-no-files-found: error
+          retention-days: 15
+  physical:
+    needs: cross
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: rv64-typed-copy-closure-cross
+          path: evidence
+      - name: Direct native Linux execution without QEMU
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          cd evidence
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          {
+            uname -sm; uname -r
+            grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u
+            for key in model compatible; do
+              p="/sys/firmware/devicetree/base/$key"
+              [[ -r "$p" ]] && tr '\000' '\n' <"$p"
+            done
+            true
+          } | tee host.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' host.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' host.txt
+          sha256sum -c input.sha256
+          chmod 0500 *.elf
+          python3 verify.py "$PWD" native.json
+          cmp qemu.json native.json
+          printf '%s\n' 'direct_exec=true pristine_frugal_and_levels=true by_value_u8=true generic_rv64_backend=false rv64_hosted_compiler=false' | tee result.txt
+          cat native.json | tee -a result.txt
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: rv64-typed-copy-closure-physical
+          path: |
+            evidence/host.txt
+            evidence/result.txt
+            evidence/native.json
+            evidence/input.sha256
+            evidence/provenance.txt
+            evidence/linked-edges.json
+            evidence/admission.json
+          if-no-files-found: warn
+          retention-days: 15
