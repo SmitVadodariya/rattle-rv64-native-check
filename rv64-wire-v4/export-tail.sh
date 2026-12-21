@@ -12,7 +12,8 @@ change=b'0x400000000000055'
 assert a.count(change)==1
 m.write_bytes(a.replace(change,b'0x400000000000056'))
 args=(0x8000000000000001,0x81,0x100000000000053,0x80000001,0x200000000000077,0xff,0x300000000000079,0xffffffff,0x400000000000055)
-assert sum(args)==0x8a00000180000319 and sum(args)<1<<64
+assert all(args[i]==b for i,b in ((1,0x81),(3,0x80000001),(5,0xff),(7,0xffffffff)))
+assert sum(args[::2])==0x8a00000000000199 and sum(args[::2])<1<<64
 PY
 install -m 0444 "$RV64_P4/export-width.rt" "$receipt/export-width.rt"
 install -m 0555 "$stage/wasmreader" "$receipt/typed-reader-x64.elf"

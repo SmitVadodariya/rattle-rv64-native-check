@@ -136,7 +136,10 @@ fn run(args: &[String]) -> Result<(),String> {
         if !matches!(f.result,Ty::Int(IntTy::U8) | Ty::Int(IntTy::U32) | Ty::Int(IntTy::U64)) {return Err(String::from("RV64 v4 admits only u8/u32/u64 result"));}
         println!("{{\"wire\":\"rattle.typed-mir\",\"version\":4,\"target\":\"rv64-linux-lp64d\",\"pointer_bits\":64,\"byte_order\":\"little\",\"kind\":\"function\",\"name\":\"{selector}\",\"item_id\":\"{i}\",\"result\":{r},\"locals\":{n},\"parameters\":{t},\"inert_terms\":[{metadata}]}}");
         for x in f.parameters {let x=ty(x)?;println!("{{\"parameter\":{x},\"mode\":\"copy_scalar\"}}");}
-        for x in f.variables {let x=ty(x)?;println!("{{\"local\":{x}}}");}
+        for x in f.variables {
+            let x=match x {Ty::Term(_)=>String::from("\"opaque_term\""),_=>ty(x)?};
+            println!("{{\"local\":{x}}}");
+        }
         let mut count=0;body(f.body,0,&mut count)?;
         println!("{{\"complete\":{count}}}");
         return Ok(());
