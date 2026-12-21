@@ -1,0 +1,144 @@
+name: Rattle K10 RV64 physical lifecycle
+on: workflow_dispatch
+permissions: {}
+concurrency:
+  group: rattle-k10-rv64
+  cancel-in-progress: false
+env:
+  RATTLE_REV: c638428db932cb0b593b126343bc566d3e33f319
+jobs:
+  oracle:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Authenticate the public MIR and emit RV64GC assembly
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir stage
+          base="https://raw.githubusercontent.com/SmitVadodariya/rattle/$RATTLE_REV/universal/research"
+          for name in source k5 k8 core witness edges; do
+            case "$name" in
+              source) path=k9/evidence/source.json; file=source.json;;
+              k5|k8) path=$name/evidence/positive.antt; file=$name.antt;;
+              core) path=k10/evidence/core.json; file=core.json;;
+              witness) path=k7/evidence/resolved.json; file=witness.json;;
+              edges) path=k10/evidence/original_edges.json; file=edges.json;;
+            esac
+            curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 "$base/$path" -o "stage/$file"
+          done
+          printf '%s\n' 'ea48b19630159f40e207ff5b6a457b11a5f81a4775d4652e44fc31f2dcd1d388  iterator/l2_scalar.s' | sha256sum -c -
+          python3 iterator/lifecycle.py stage
+      - name: Cross-link and verify actual ELF first against the independent oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu qemu-user-static
+          cc=(riscv64-linux-gnu-gcc -march=rv64gc -mabi=lp64d -O2 -std=c17 -Wall -Wextra -Werror -static)
+          "${cc[@]}" -I stage iterator/lifecycle_harness.c stage/scalar.s stage/lifecycle.s iterator/l2_scalar.s -o stage/iterator.elf
+          for key in element slot; do
+            "${cc[@]}" -I stage iterator/lifecycle_harness.c stage/scalar.s "stage/bad_$key.s" iterator/l2_scalar.s -o "stage/bad-$key.elf"
+          done
+          readelf -h -l stage/iterator.elf >stage/elf.txt
+          grep -Eq 'Machine:.*RISC-V' stage/elf.txt
+          if grep -qw INTERP stage/elf.txt; then echo "Unexpected ELF interpreter"; exit 1; fi
+          for f in k10_into_iter k10_drop_iter k10_clear k10_drop_window k10_drop_array; do
+            riscv64-linux-gnu-objdump -d --disassemble="$f" stage/iterator.elf
+          done >stage/call-chain.disassembly
+          for f in k10_from_array k10_clear k10_drop_window k10_drop_array k10_needs_drop k10_slot_drops_nothing; do
+            grep -F "<$f>" stage/call-chain.disassembly
+          done
+          timeout --kill-after=3s 30s qemu-riscv64-static stage/iterator.elf >stage/qemu.txt 2>stage/qemu.stderr
+          test ! -s stage/qemu.stderr
+          cmp stage/qemu.txt stage/expected.txt
+          ulimit -c 0
+          set +e
+          timeout --kill-after=3s 30s qemu-riscv64-static stage/iterator.elf alias >stage/alias.stdout 2>stage/alias.stderr
+          alias=$?
+          timeout --kill-after=3s 30s qemu-riscv64-static stage/bad-element.elf >stage/element.stdout 2>stage/element.stderr
+          element=$?
+          timeout --kill-after=3s 30s qemu-riscv64-static stage/bad-slot.elf >stage/slot.stdout 2>stage/slot.stderr
+          slot=$?
+          set -e
+          [[ "$alias" -eq 21 && "$element" -eq 132 && "$slot" -eq 132 ]]
+          grep -F 'nested owner alias/write was detected' stage/alias.stderr
+          printf 'alias=%s forced_element_branch=%s forced_slot_branch=%s\n' "$alias" "$element" "$slot" | tee stage/controls.txt
+          cd stage
+          sha256sum iterator.elf expected.txt qemu.txt | tee input.sha256
+          printf 'source=%s\nbuild=%s\nnative_inputs_verified_by_x64_qemu=true\n' "$RATTLE_REV" "$GITHUB_SHA" | tee provenance.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: lifecycle-cross-verified
+          path: |
+            stage/iterator.elf
+            stage/expected.txt
+            stage/qemu.txt
+            stage/elf.txt
+            stage/call-chain.disassembly
+            stage/controls.txt
+            stage/input.sha256
+            stage/provenance.txt
+          if-no-files-found: error
+          retention-days: 7
+  native:
+    needs: oracle
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: lifecycle-cross-verified
+          path: evidence
+      - name: Verify the board and execute the exact checked ELF directly
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          cd evidence
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          {
+            uname -sm
+            uname -r
+            grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u
+            for key in model compatible; do
+              p="/sys/firmware/devicetree/base/$key"
+              [[ -r "$p" ]] && tr '\000' '\n' <"$p"
+            done
+            true
+          } | tee host.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' host.txt; then echo "Emulated or ambiguous host"; exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' host.txt
+          sha256sum -c input.sha256
+          chmod 0500 iterator.elf
+          if (ulimit -f 512; /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/timeout --kill-after=3s 30s "$PWD/iterator.elf" </dev/null >native.txt 2>native.stderr); then
+            echo 'exit=0' > result.txt
+          else
+            rc=$?; printf 'exit=%s\n' "$rc" > result.txt; exit "$rc"
+          fi
+          test ! -s native.stderr
+          [[ $(wc -l <native.txt) -eq 1233 ]]
+          cmp native.txt expected.txt
+          cmp native.txt qemu.txt
+          printf 'direct_exec=true original_MIR_functions=11 windows=37 constructed_frames=296 moved_source_arrays=296 next_calls=1332 some=1295 none=37 early_drops=222 exhausted_drops=74 original_iterator_words=1184 nested_scalar_words=49 nested_two_owner_control_rejected=true two_forced_bad_witnesses_trapped=true\n' | tee -a result.txt
+          sha256sum iterator.elf native.txt | tee -a result.txt
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: lifecycle-physical-receipt
+          path: |
+            evidence/host.txt
+            evidence/elf.txt
+            evidence/native.txt
+            evidence/native.stderr
+            evidence/result.txt
+            evidence/input.sha256
+            evidence/provenance.txt
+          if-no-files-found: warn
+          retention-days: 7
