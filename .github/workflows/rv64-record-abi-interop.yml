@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: SmitVadodariya/rattle
-          ref: 8ebe53ab40df67dce847d27dbeb3bb487da9f922
+          ref: 7f3ab4068edd7f0039539cbca9b582289af9f205
           sparse-checkout: universal/ports/rv64/record-interop
           persist-credentials: false
       - name: Build eight static LP64D interop executables and compare QEMU output with source oracles
@@ -22,14 +22,14 @@ jobs:
         run: |
           set -euo pipefail
           export LC_ALL=C
-          test "$(git rev-parse HEAD)" = '8ebe53ab40df67dce847d27dbeb3bb487da9f922'
+          test "$(git rev-parse HEAD)" = '7f3ab4068edd7f0039539cbca9b582289af9f205'
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends clang gcc-riscv64-linux-gnu binutils-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user-static
           gate=universal/ports/rv64/record-interop/gate.py
           python3 "$gate" build stage
           python3 "$gate" verify stage stage/qemu.json "$(command -v qemu-riscv64-static)"
           cp "$gate" stage/gate.py
-          printf '%s\n' '8ebe53ab40df67dce847d27dbeb3bb487da9f922' > stage/source-commit.txt
+          printf '%s\n' '7f3ab4068edd7f0039539cbca9b582289af9f205' > stage/source-commit.txt
           cd stage
           sha256sum *.elf gate.py qemu.json source-commit.txt > manifest.sha256
           cat compilers.txt qemu.json
