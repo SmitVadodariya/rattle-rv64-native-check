@@ -79,8 +79,14 @@ jobs:
             'libc6-riscv64-cross=2.39-0ubuntu8cross1'
           cd "provenance"
           export LC_ALL=C
-          riscv64-linux-gnu-gcc -march=rv64gc -mabi=lp64d -O2 -std=c17 -Wall -Wextra -Werror -static \
-            stage-five-040-pair-targets.c scalar.s -o scalar.elf
+          # When GCC assembled the public fixture in one command, its random object name
+          # appeared as an ELF STT_FILE entry. Preserve that checked provenance byte-for-byte.
+          opts=(-march=rv64gc -mabi=lp64d -O2 -std=c17 -Wall -Wextra -Werror -static)
+          riscv64-linux-gnu-gcc "${opts[@]}" -c stage-five-040-pair-targets.c -o driver.o
+          riscv64-linux-gnu-gcc "${opts[@]}" -c scalar.s -o ccj11Ix6.o
+          riscv64-linux-gnu-gcc "${opts[@]}" driver.o ccj11Ix6.o -o scalar.elf
+          sha256sum scalar.elf
+          readelf -n scalar.elf
           printf '%s  scalar.elf\n' "$ELF_SHA" | sha256sum -c -
           readelf -h -l scalar.elf > elf.txt
           grep -Eq 'Machine:.*RISC-V' elf.txt
