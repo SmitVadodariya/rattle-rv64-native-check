@@ -1,0 +1,192 @@
+name: Rattle K19 original and seed-mutant standalone Linux RV64 entries
+on:
+  push:
+    branches: [k19-entry-lp64]
+    paths:
+      - '.github/workflows/k19-entry.yml'
+      - 'k19-entry/**'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: rattle-k19-entry-rv64
+  cancel-in-progress: false
+env:
+  K18_REV: e4e3480b96b2b9d83c42fae0f454d43725dfcd51
+  RATTLE_REV: 3b7049c681590b179bb5c748e1e7549987630e6c
+jobs:
+  check:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && github.ref == 'refs/heads/k19-entry-lp64' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin and lower original iterator, decimal digits and byte writer MIR
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p stage/k18 stage/k19
+          base="https://raw.githubusercontent.com/SmitVadodariya/rattle/$RATTLE_REV/universal/research"
+          download(){ curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 "$base/$1" -o "stage/$2"; }
+          download k9/evidence/source.json source.json
+          download k5/evidence/positive.antt k5.antt
+          download k8/evidence/positive.antt k8.antt
+          download k10/evidence/core.json core.json
+          download k7/evidence/resolved.json witness.json
+          download k10/evidence/original_edges.json edges.json
+          download k14/lower.py k14.py
+          download k14/original-pins.json pins.json
+          download k14/evidence/generated-stdout.c original-generated.c
+          for p in write-directly write-once io-write io-decode linux-write start-for slice-as-ptr slice-len slice-split-at; do
+            download "k12/evidence/original-$p.txt" "original-$p.txt"
+          done
+          download k15/lower/lower.py k15.py
+          download k15/lower/original-pins.json decimal-pins.json
+          download k15/evidence/generated-decimal.c original-decimal.c
+          download k15/evidence/static-symbols.tsv symbols.tsv
+          for p in spell.txt put-four.txt put-two.txt pairs.raw; do download "k15/evidence/$p" "$p"; done
+          echo 'ea48b19630159f40e207ff5b6a457b11a5f81a4775d4652e44fc31f2dcd1d388  iterator/l2_scalar.s' | sha256sum -c -
+          python3 iterator/lifecycle.py stage
+          python3 stdout/lower_rv64.py stage
+          python3 stdout/decimal_rv64.py stage
+          python3 stdout/decimal_oracle.py stage
+      - name: Authenticate exact Display methods and compiler literals; cross-build LP64
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="https://raw.githubusercontent.com/SmitVadodariya/rattle/$K18_REV/universal/research"
+          fetch(){ curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 "$src/$1" -o "stage/$2"; }
+          fetch k16/evidence/generated-formatter-batch.c formatter-canonical.c
+          fetch k17/evidence/generated-stream.c stream-canonical.c
+          fetch k18/evidence/generated-display.c display-canonical.c
+          fetch k16/lower/lower.py k16-lower.py
+          fetch k17/lower/lower.py k17-lower.py
+          fetch k18/lower/lower.py k18-lower.py
+          fetch k18/lower/original-pins.json k18-pins.json
+          fetch k18/evidence/literal-pool.json literal-pool.json
+          for n in fmt-to-u32 from-utf8 integer-show original040 printer-begin printer-display radix-digit-bits; do
+            fetch "k18/evidence/$n.txt" "k18/$n.txt"
+          done
+          fetch k17/evidence/printer-print.txt k18/printer-print.txt
+          fetch k12/evidence/u32-Display-impl.txt k18/u32-Display-impl.txt
+          (cd k17-stream && sha256sum -c SHA256SUMS)
+          python3 k17-stream/lower_rv64.py stage/formatter-canonical.c stage/stream-canonical.c stage/generated-lp64-stream.c
+          python3 k18-display/lower_rv64.py stage | tee stage/source-proof.txt
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu qemu-user-static
+      - name: Reproduce both real source mains and build freestanding Linux RV64 entries
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="https://raw.githubusercontent.com/SmitVadodariya/rattle/$K18_REV/universal/research"
+          fetch(){ curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 "$src/$1" -o "stage/$2"; }
+          fetch k19/lower/lower.py k19-lower.py
+          fetch k19/lower/original-pins.json k19-pins.json
+          fetch k19/evidence/generated-main.c main-canonical.c
+          fetch k19/evidence/original-main.rt original-main.rt
+          fetch k19/evidence/mutant-main.rt mutant-main.rt
+          for n in original-main mutant-main option-drop-impl option-drop original-scalar printer-drop-impl printer-drop wrapping-add wrapping-mul; do
+            fetch "k19/evidence/$n.txt" "k19/$n.txt"
+          done
+          python3 k19-entry/lower_rv64.py stage | tee stage/entry-source-proof.txt
+          cc=(riscv64-linux-gnu-gcc -march=rv64gc -mabi=lp64d -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-stack-protector -fno-pic -fno-pie -msmall-data-limit=0 -ffunction-sections -fdata-sections -Wall -Wextra -Werror -fno-unwind-tables -fno-asynchronous-unwind-tables)
+          for input in original mutant; do
+            mode=0; [[ "$input" == original ]] || mode=1
+            bin="stage/$input.elf"
+            "${cc[@]}" -DSELECT_SEED_MUTANT="$mode" -nostdlib -nostartfiles -nodefaultlibs -static -no-pie -Wl,--gc-sections,--build-id=none,-z,noexecstack,-e,_start \
+              k19-entry/crt.S k19-entry/memory.c stage/generated-lp64-entry.c stage/generated.c \
+              stage/rv64-decimal.c stage/scalar.s stage/lifecycle.s iterator/l2_scalar.s -o "$bin"
+            readelf -h -l -d "$bin" >"$bin.info"
+            grep -Eq 'Machine:.*RISC-V' "$bin.info"
+            if grep -Eq 'INTERP|NEEDED|\(NEEDED\)' "$bin.info"; then echo 'unexpected dynamic runtime'; exit 1; fi
+            test -z "$(riscv64-linux-gnu-nm --undefined-only "$bin")"
+            riscv64-linux-gnu-objdump -d --disassemble=_start "$bin" >"$bin.start"
+            riscv64-linux-gnu-objdump -d --disassemble=write_linux_stdout_boundary "$bin" >"$bin.write"
+            grep -w ecall "$bin.start"
+            grep -w ecall "$bin.write"
+            python3 -c 'import sys; assert int(sys.argv[1],16)==int(sys.argv[2],16)' \
+              "$(readelf -h "$bin" | awk '/Entry point address:/{print $4}')" \
+              "$(riscv64-linux-gnu-nm "$bin" | awk '$3=="_start"{print $1}')"
+          done
+      - name: Check unchanged original entry and seed-only source mutant under QEMU
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir stage/qemu
+          LC_ALL=C python3 k19-entry/verify.py stage/qemu "$PWD/stage/original.elf" "$PWD/stage/mutant.elf" "$(command -v qemu-riscv64-static)"
+          cmp stage/expected-040.txt stage/qemu/original.stdout
+          cp k19-entry/verify.py stage/verify.py
+          cd stage
+          sha256sum original.elf mutant.elf qemu/original.stdout qemu/mutant.stdout qemu/paired.json verify.py | tee input.sha256
+          printf 'Rattle_history=%s\nRattle_K19=%s\nbuild=%s\n' "$RATTLE_REV" "$K18_REV" "$GITHUB_SHA" >provenance.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: k19-entry-cross
+          path: |
+            stage/original.elf
+            stage/mutant.elf
+            stage/*.elf.info
+            stage/*.elf.start
+            stage/*.elf.write
+            stage/qemu
+            stage/verify.py
+            stage/input.sha256
+            stage/source-proof.txt
+            stage/entry-source-proof.txt
+            stage/provenance.txt
+          if-no-files-found: error
+          retention-days: 7
+  native:
+    needs: check
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: k19-entry-cross
+          path: evidence
+      - name: Directly execute both source-owned standalone Linux RV64 binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          cd evidence
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          {
+            uname -sm; uname -r
+            grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u
+            for key in model compatible; do
+              p="/sys/firmware/devicetree/base/$key"
+              [[ -r "$p" ]] && tr '\000' '\n' <"$p"
+            done
+            true
+          } | tee host.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' host.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' host.txt
+          sha256sum -c input.sha256
+          chmod 0500 original.elf mutant.elf
+          mkdir physical
+          python3 verify.py physical "$PWD/original.elf" "$PWD/mutant.elf"
+          cmp qemu/paired.json physical/paired.json
+          cmp qemu/original.stdout physical/original.stdout
+          cmp qemu/mutant.stdout physical/mutant.stdout
+          printf 'direct_exec=true source_owned_main=true standalone_linux_elf=true dynamic_libc=false host_numeric_input=false full_compiler_port=false\n' | tee result.txt
+          cat physical/paired.json | tee -a result.txt
+          sha256sum original.elf mutant.elf physical/original.stdout physical/mutant.stdout | tee -a result.txt
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: k19-entry-physical
+          path: |
+            evidence/host.txt
+            evidence/result.txt
+            evidence/physical
+            evidence/input.sha256
+            evidence/provenance.txt
+            evidence/source-proof.txt
+            evidence/entry-source-proof.txt
+          if-no-files-found: warn
+          retention-days: 7
