@@ -1,0 +1,127 @@
+name: Rattle original stdout on physical Linux RV64
+on: workflow_dispatch
+permissions: {}
+concurrency:
+  group: rattle-original-stdout-rv64
+  cancel-in-progress: false
+env:
+  RATTLE_REV: 3b7049c681590b179bb5c748e1e7549987630e6c
+jobs:
+  check:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin and lower the exact original byte writer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir stage
+          base="https://raw.githubusercontent.com/SmitVadodariya/rattle/$RATTLE_REV/universal/research"
+          download(){ curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 "$base/$1" -o "stage/$2"; }
+          download k14/lower.py k14.py
+          download k14/original-pins.json pins.json
+          download k14/evidence/generated-stdout.c original-generated.c
+          for p in write-directly write-once io-write io-decode linux-write start-for slice-as-ptr slice-len slice-split-at; do
+            download "k12/evidence/original-$p.txt" "original-$p.txt"
+          done
+          download k12/evidence/formatter-native.txt expected.txt
+          echo 'c9f59a1cfd113a65b484131b6db3a76b744b35b540555c31e170c1440b5429ac  stage/expected.txt' | sha256sum -c -
+          python3 stdout/lower_rv64.py stage
+      - name: Cross-link native sink and compare emulated output against the original
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu qemu-user-static
+          riscv64-linux-gnu-gcc -march=rv64gc -mabi=lp64d -O2 -std=c17 -Wall -Wextra -Werror -static \
+            stage/generated.c stdout/sinks.c -o stage/stdout.elf
+          readelf -h -l stage/stdout.elf >stage/elf.txt
+          grep -Eq 'Machine:.*RISC-V' stage/elf.txt
+          if grep -qw INTERP stage/elf.txt; then echo 'unexpected interpreter'; exit 1; fi
+          riscv64-linux-gnu-objdump -d --disassemble=write_linux_stdout_boundary stage/stdout.elf >stage/write.disassembly
+          grep -w ecall stage/write.disassembly
+          timeout --kill-after=3s 30s qemu-riscv64-static stage/stdout.elf stdout stage/expected.txt >stage/qemu.txt 2>stage/qemu.stderr
+          test ! -s stage/qemu.stderr
+          cmp stage/expected.txt stage/qemu.txt
+          timeout --kill-after=3s 30s qemu-riscv64-static stage/stdout.elf sinks >stage/sink-meta-stdout.txt 2>stage/qemu-sinks.txt
+          test ! -s stage/sink-meta-stdout.txt
+          grep -F 'native_syscall_gates=6' stage/qemu-sinks.txt
+          cd stage
+          sha256sum stdout.elf expected.txt qemu.txt | tee input.sha256
+          printf 'Rattle_source=%s\nbuild=%s\n' "$RATTLE_REV" "$GITHUB_SHA" >provenance.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: original-stdout-cross-verified
+          path: |
+            stage/stdout.elf
+            stage/elf.txt
+            stage/write.disassembly
+            stage/expected.txt
+            stage/qemu.txt
+            stage/qemu-sinks.txt
+            stage/input.sha256
+            stage/provenance.txt
+          if-no-files-found: error
+          retention-days: 7
+  native:
+    needs: check
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: original-stdout-cross-verified
+          path: evidence
+      - name: Run the exact ELF directly and exercise the real Linux output sinks
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          cd evidence
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          {
+            uname -sm; uname -r
+            grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u
+            for key in model compatible; do
+              p="/sys/firmware/devicetree/base/$key"
+              [[ -r "$p" ]] && tr '\000' '\n' <"$p"
+            done
+            true
+          } | tee host.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' host.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' host.txt
+          sha256sum -c input.sha256
+          chmod 0500 stdout.elf
+          run_direct(){ /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/timeout --kill-after=3s 30s "$PWD/stdout.elf" "$@" </dev/null; }
+          run_direct stdout expected.txt >native.txt 2>native.stderr
+          test ! -s native.stderr
+          cmp expected.txt native.txt
+          cmp qemu.txt native.txt
+          [[ $(wc -l <native.txt) -eq 269 && $(wc -c <native.txt) -eq 2821 ]]
+          run_direct sinks >sink-meta-stdout.txt 2>native-sinks.txt
+          test ! -s sink-meta-stdout.txt
+          cmp native-sinks.txt qemu-sinks.txt
+          printf 'direct_exec=true sealed_MIR_functions=9 fixture_lines=269 fixture_bytes=2821 real_sink_checks=6 host_formatter_used_for_fixture_output=false\n' | tee result.txt
+          cat native-sinks.txt | tee -a result.txt
+          sha256sum stdout.elf native.txt | tee -a result.txt
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: original-stdout-physical-receipt
+          path: |
+            evidence/host.txt
+            evidence/result.txt
+            evidence/native.txt
+            evidence/native.stderr
+            evidence/native-sinks.txt
+            evidence/write.disassembly
+            evidence/input.sha256
+            evidence/provenance.txt
+          if-no-files-found: warn
+          retention-days: 7
