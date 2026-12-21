@@ -1,0 +1,203 @@
+// Isolated RV64 typed wire v2, adapted from Apache-2.0 Wasm-only K26 at fdf5397567e5f83b603cc8a83ac5aaefae4dc82b.
+// Recompile this distinct producer; no JSON or Wasm output is accepted as input.
+// Link against the pinned compiler's typed MIR crates.
+// No debug/pretty IR formatter is used here. The wrapper publishes only complete,
+// successfully exported data with its input/compiler/digest provenance.
+#![dialect(Rust)]
+use cli::{disk, header::Kind};
+use codegen::Unit;
+use limits::CompilationConfig;
+use mir::{BinaryOp, Body, Declaration, Entry, FunctionRef, IntTy, List, Mode, Operand, Place, Projection, Rvalue, Statement, Term, Ty};
+use mir_library::Foreign;
+
+#[unconfined]
+fn ty(t: Ty) -> Result<String,String> {
+    match t {
+        Ty::Term(i)=>Ok(format!("{{\"term\":{i}}}")),
+        _=>{
+            let n=match t {
+                Ty::Unit=>"unit", Ty::Bool=>"bool", Ty::Int(IntTy::U8)=>"u8",
+                Ty::Int(IntTy::U32)=>"u32", Ty::Usize=>"uword",
+                Ty::NonNull=>"nonnull", Ty::RawPointer=>"raw_pointer",
+                _=>return Err(String::from("v2 excludes scalar type")),
+            };
+            Ok(format!("\"{n}\""))
+        }
+    }
+}
+
+#[unconfined]
+fn term(t: Term<'_>) -> Result<String,String> {
+    match t {
+        Term::Type(t)=>{let t=ty(t)?;Ok(format!("{{\"type\":{t}}}"))},
+        Term::Named(id,args) if args.len()==0=>{
+            let id=id.to_bits();Ok(format!("{{\"named\":\"{id}\"}}"))
+        },
+        Term::Const(n) if n<=16=>Ok(format!("{{\"extent\":{n}}}")),
+        Term::Array(t,n)=>Ok(format!("{{\"array\":[{t},{n}]}}")),
+        _=>Err(String::from("v2 excludes generic/aggregate term")),
+    }
+}
+
+#[unconfined]
+fn operand(op: Operand) -> Result<String,String> {
+    match op {
+        Operand::Copy(i)=>Ok(format!("{{\"copy\":{i}}}")),
+        Operand::Constant(t, b)=>{
+            if !matches!(t,Ty::Unit | Ty::Bool | Ty::Int(IntTy::U8) | Ty::Int(IntTy::U32) | Ty::Usize) {
+                return Err(String::from("v2 excludes operand type"));
+            }
+            if (t==Ty::Unit && b!=0) || (t==Ty::Bool && b>1) ||
+               (t==Ty::Int(IntTy::U8) && b>255) || (t==Ty::Int(IntTy::U32) && b>4294967295) {
+                return Err(String::from("v2 excludes mistyped operand bits"));
+            }
+            let t=ty(t)?;
+            Ok(format!("{{\"const\":{{\"type\":{t},\"bits\":{b}}}}}"))
+        }
+        _=>Err(String::from("v2 excludes operand")),
+    }
+}
+
+#[unconfined]
+fn operands(l: List<'_,Operand>) -> Result<String,String> {
+    if l.len()>16 {return Err(String::from("v2 excludes operand count"));}
+    let mut s=String::new();
+    for el in l {
+        if !s.is_empty(){s.push(',');}
+        s.push_str(operand(el)?.as_str());
+    }
+    Ok(s)
+}
+
+#[unconfined]
+fn place(p: Place<'_>) -> Result<String,String> {
+    let Operand::Copy(i)=p.pointer else {return Err(String::from("v2 excludes Place root"));};
+    if p.projections.len()>1 {return Err(String::from("v2 excludes multi-projection Place"));}
+    let mut q=String::new();
+    for proj in p.projections {
+        q=match proj {
+            Projection::Field(0,f)=>format!("{{\"field\":{f}}}"),
+            Projection::Element(i)=>{let o=operand(i)?;format!("{{\"element\":{o}}}")},
+            _=>return Err(String::from("v2 excludes projection")),
+        };
+    }
+    let t=ty(p.ty)?;
+    Ok(format!("{{\"local\":{i},\"type\":{t},\"project\":[{q}]}}"))
+}
+
+#[unconfined]
+fn value(x: Rvalue<'_>) -> Result<String,String> {
+    match x {
+        Rvalue::Operand(o)=>{let o=operand(o)?;Ok(format!("{{\"op\":\"operand\",\"value\":{o}}}"))},
+        Rvalue::AddressOf(p)=>{let p=place(p)?;Ok(format!("{{\"op\":\"address_of\",\"place\":{p}}}"))},
+        Rvalue::Load(p)=>{let p=place(p)?;Ok(format!("{{\"op\":\"load\",\"place\":{p}}}"))},
+        Rvalue::Construct(t,0,a)=>{let t=ty(t)?;let a=operands(a)?;Ok(format!("{{\"op\":\"construct\",\"type\":{t},\"args\":[{a}]}}"))},
+        Rvalue::Binary(o,t,l,r)=>{
+            let op=match o {
+                BinaryOp::Add(Mode::Strict)=>"add_strict",
+                BinaryOp::Add(Mode::Wrapping)=>"add_wrap",
+                BinaryOp::Lt=>"lt", BinaryOp::Ne=>"ne",
+                _=>return Err(String::from("v2 excludes binary operation")),
+            };
+            let t=ty(t)?;let l=operand(l)?;let r=operand(r)?;
+            Ok(format!("{{\"op\":\"{op}\",\"type\":{t},\"lhs\":{l},\"rhs\":{r}}}"))
+        }
+        Rvalue::Cast(s,t,v)=>{let s=ty(s)?;let t=ty(t)?;let a=operand(v)?;Ok(format!("{{\"op\":\"cast\",\"from\":{s},\"to\":{t},\"value\":{a}}}"))},
+        _=>Err(String::from("v2 excludes rvalue"))
+    }
+}
+
+#[unconfined]
+fn body(items: Body<'_>, depth: u32, count: &mut u32) -> Result<(),String> {
+    if depth>16 { return Err(String::from("v2 scope depth")); }
+    for st in items {
+        *count += 1;
+        if *count>512 { return Err(String::from("v2 statement budget")); }
+        match st {
+            Statement::Assign(d,v)=>{let v=value(v)?;println!("{{\"op\":\"assign\",\"dst\":{d},\"value\":{v}}}");}
+            Statement::Store(p,v)=>{let p=place(p)?;let v=operand(v)?;println!("{{\"op\":\"store\",\"place\":{p},\"value\":{v}}}");}
+            Statement::Call(d,FunctionRef::Function(f,g),a) if g.len()==0 && a.len()==0=>{
+                let id=f.to_bits();
+                println!("{{\"op\":\"direct_call\",\"dst\":{d},\"callee\":\"{id}\",\"args\":[],\"generic_args\":[]}}");
+            },
+            Statement::WithStorage(d,t,b)=>{let t=ty(t)?;println!("{{\"op\":\"storage\",\"dst\":{d},\"type\":{t}}}");body(b,depth+1,count)?;println!("{{\"op\":\"end_storage\"}}");}
+            Statement::Block(b)=>{println!("{{\"op\":\"block\"}}");body(b,depth+1,count)?;println!("{{\"op\":\"end_block\"}}");}
+            Statement::Loop(b)=>{println!("{{\"op\":\"loop\"}}");body(b,depth+1,count)?;println!("{{\"op\":\"end_loop\"}}");}
+            Statement::Cond(v,a,b)=>{
+                let v=operand(v)?;
+                println!("{{\"op\":\"cond\",\"test\":{v}}}");
+                body(a,depth+1,count)?;
+                println!("{{\"op\":\"else\"}}");
+                body(b,depth+1,count)?;
+                println!("{{\"op\":\"end_cond\"}}");
+            },
+            Statement::Exit(d)=>println!("{{\"op\":\"exit\",\"depth\":{d}}}"),
+            Statement::Return(x)=>{let x=operand(x)?;println!("{{\"op\":\"return\",\"value\":{x}}}");}
+            _=>return Err(String::from("v2 excludes statement/call")),
+        }
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn run(args: &[String]) -> Result<(),String> {
+    if args[1].as_str()!="rv64-linux-lp64d" {return Err(String::from("unrecognized RV64 v2 target"));}
+    let selector=args[3].as_str();
+    if selector.is_empty() || selector.len()>128 ||
+       !selector.as_bytes().iter().all(|b| b.is_ascii_alphanumeric() || *b==b'_' || *b==b':') {
+        return Err(String::from("bad v2 selector"));
+    }
+    let (_, (unit, foreign))=disk::read_with_limits::<(Unit,Foreign)>(
+        args[2].as_str(),Kind::Mir,CompilationConfig::default())?;
+    if foreign.names().len()!=0{return Err(String::from("v2 excludes foreign symbols"));}
+    if args[4].as_str()=="layout" {
+        for found in unit.declarations() {
+            if found.name().as_str()!=selector {continue;}
+            let Declaration::Type(d)=found.item().get() else {return Err(String::from("v2 excludes non-type declaration"));};
+            if d.generics.parameter_count!=0 || d.generics.terms.len()!=0 || d.variants.len()!=1 ||
+               d.repr.orders.len()!=0 || d.repr.discriminants.len()!=0 || d.repr.tag.is_some() ||
+               d.repr.align!=1 || d.repr.valid.is_some() || d.hides_niche {
+                return Err(String::from("v2 excludes layout mode"));
+            }
+            let i=found.id().to_bits();
+            let mut count=0;
+            println!("{{\"wire\":\"rattle.typed-mir\",\"version\":2,\"target\":\"rv64-linux-lp64d\",\"pointer_bits\":64,\"byte_order\":\"little\",\"kind\":\"layout\",\"name\":\"{selector}\",\"item_id\":\"{i}\",\"align_request\":1,\"tagged\":false,\"order\":\"implicit-byte-order\"}}");
+            for variant in d.variants {
+                for field in variant {
+                    if field!=Ty::Int(IntTy::U8) {return Err(String::from("v2 excludes nonbyte record field"));}
+                    count+=1;
+                    if count>16 {return Err(String::from("v2 record extent"));}
+                    println!("{{\"field\":\"u8\"}}");
+                }
+            }
+            if count==0 {return Err(String::from("v2 excludes empty record"));}
+            println!("{{\"complete\":{count}}}");
+            return Ok(());
+        }
+        return Err(String::from("v2 layout selector not found"));
+    }
+    if args[4].as_str()!="function" {return Err(String::from("unrecognized v2 packet kind"));}
+    for found in unit.functions() {
+        if found.name().as_str()!=selector {continue;}
+        let f=found.item().get();
+        if f.parameters.len()!=0 || f.variables.len()>96 || f.generics.parameter_count!=0 ||
+           f.generics.terms.len()>32 || !matches!(f.entry,Entry::Start) {
+            return Err(String::from("v2 excludes call ABI"));
+        }
+        let i=found.id().to_bits();let n=f.variables.len();let t=f.generics.terms.len();let r=ty(f.result)?;
+        println!("{{\"wire\":\"rattle.typed-mir\",\"version\":2,\"target\":\"rv64-linux-lp64d\",\"pointer_bits\":64,\"byte_order\":\"little\",\"kind\":\"function\",\"name\":\"{selector}\",\"item_id\":\"{i}\",\"result\":{r},\"locals\":{n},\"terms\":{t}}}");
+        for x in f.generics.terms {let x=term(x)?;println!("{{\"term\":{x}}}");}
+        for x in f.variables {let x=ty(x)?;println!("{{\"local\":{x}}}");}
+        let mut count=0;body(f.body,0,&mut count)?;
+        println!("{{\"complete\":{count}}}");
+        return Ok(());
+    }
+    Err(String::from("v2 function selector not found"))
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let args: Vec<String>=std::env::args().collect();
+    if args.len()!=5{return 2;}
+    match run(args.as_slice()) {Ok(())=>0,Err(e)=>{eprintln!("{e}");2}}
+}
