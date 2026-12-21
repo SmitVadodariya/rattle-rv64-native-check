@@ -14,6 +14,7 @@ with ZipFile(native) as z:
     for n in names:
         assert 0<z.getinfo(n).file_size<32768 and z.namelist().count(n)==1
         (dest/n).write_bytes(z.read(n))
+        if n.endswith('.mir'):(stage/n).write_bytes(z.read(n))
     for case in ('original','mutant'):
         for tool in ('native','interpreter'):
             for io in ('stdout','stderr'):
@@ -33,33 +34,33 @@ wide=root/'wide-native.zip'
 assert sha256(wide.read_bytes()).hexdigest()=='8f02e54284984c353ce13879476b4f19cb37b199fa7e8a95a4b41027e0f32364'
 with ZipFile(wide) as z:
     assert 0<z.getinfo('original.mir').file_size<262144
-    (dest/'outside-subset.mir').write_bytes(z.read('original.mir'))
+    (stage/'outside-subset.mir').write_bytes(z.read('original.mir'))
 PY
 phase=emit-fresh-rv64-v2-wire
 install -m 0444 "$RV64_P2/export-records.rt" "$receipt/export-records.rt"
 install -m 0555 "$stage/wasmreader" "$receipt/typed-reader-x64.elf"
 for v in original mutant; do
-  $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$receipt/$v-app.mir" app::main function >"$receipt/$v-app.part" 2>"$receipt/$v-app.stderr"
-  $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$receipt/$v-records.mir" records::record function >"$receipt/$v-producer.part" 2>"$receipt/$v-producer.stderr"
-  $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$receipt/$v-records.mir" records::Record layout >"$receipt/$v-layout.part" 2>"$receipt/$v-layout.stderr"
+  $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$stage/$v-app.mir" app::main function >"$receipt/$v-app.part" 2>"$receipt/$v-app.stderr"
+  $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$stage/$v-records.mir" records::record function >"$receipt/$v-producer.part" 2>"$receipt/$v-producer.stderr"
+  $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$stage/$v-records.mir" records::Record layout >"$receipt/$v-layout.part" 2>"$receipt/$v-layout.stderr"
   for k in app producer layout; do
     test ! -s "$receipt/$v-$k.stderr"
     mv "$receipt/$v-$k.part" "$receipt/$v-$k.jsonl"
   done
 done
 for t in wasm32-wasi-preview1 x86_64-linux rv64-linux-lp64; do
-  if $RUN_UNDER "$stage/wasmreader" "$t" "$receipt/original-app.mir" app::main function >"$receipt/$t.part" 2>"$receipt/$t.rejection"; then
+  if $RUN_UNDER "$stage/wasmreader" "$t" "$stage/original-app.mir" app::main function >"$receipt/$t.part" 2>"$receipt/$t.rejection"; then
     echo 'Unrecognized producer target unexpectedly accepted'; exit 1
   fi
   test ! -s "$receipt/$t.part"
   grep -Fx 'unrecognized RV64 v2 target' "$receipt/$t.rejection"
 done
-if $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$receipt/original-records.mir" records::wide layout >"$receipt/wrong-layout.part" 2>"$receipt/wrong-layout.rejection"; then
+if $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$stage/original-records.mir" records::wide layout >"$receipt/wrong-layout.part" 2>"$receipt/wrong-layout.rejection"; then
   echo 'Out-of-subset producer unexpectedly accepted'; exit 1
 fi
 grep -Fx 'v2 layout selector not found' "$receipt/wrong-layout.rejection"
 test ! -s "$receipt/wrong-layout.part"
-if $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$receipt/outside-subset.mir" wide::main function >"$receipt/wide.part" 2>"$receipt/wide.rejection"; then
+if $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$stage/outside-subset.mir" wide::main function >"$receipt/wide.part" 2>"$receipt/wide.rejection"; then
   echo 'Wide typed producer unexpectedly accepted'; exit 1
 fi
 grep -F 'v2 excludes' "$receipt/wide.rejection"
