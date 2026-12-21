@@ -58,6 +58,7 @@ jobs:
           cd pinned
           timeout --kill-after=20s 30m bash "$RV64_P4/compile.sh"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
         with:
           name: rv64-typed-v4-producer-candidate
           path: ${{ runner.temp }}/rv64-typed-v4-producer/

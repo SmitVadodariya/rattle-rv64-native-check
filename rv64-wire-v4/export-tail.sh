@@ -27,6 +27,7 @@ for k in original mutant; do
     log "$k-object" "$compiler" "$stage" width_mixed object --baseline "${native_args[@]}" "$source"
     log "$k-link" "$compiler" "$stage" width_mixed link --unproved "${native_objects[@]}" "$stage/width_mixed.object"
     install -m 0444 "$stage/width_mixed.mir" "$receipt/$k.mir"
+    install -m 0444 "$stage/width_mixed.mir" "$stage/width-$k.mir"
     install -m 0555 "$stage/width_mixed.link" "$stage/native-width-$k"
     install -m 0555 "$stage/width_mixed.link" "$receipt/$k-native-x64.elf"
     rc=0
@@ -37,9 +38,11 @@ for k in original mutant; do
     install -m 0444 "$stage/width-result-$k.txt" "$receipt/$k-interpreter.status"
     grep -Fx "returned $expect" "$receipt/$k-interpreter.status"
     test ! -s "$receipt/$k-interpreter.stdout" && test ! -s "$receipt/$k-interpreter.stderr"
+done
+for k in original mutant; do
     for f in main add_lanes; do
         phase="typed-export-$k-$f"
-        $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$stage/width_mixed.mir" "width_mixed::$f" >"$receipt/$k-$f.part" 2>"$receipt/$k-$f.stderr" ||
+        $RUN_UNDER "$stage/wasmreader" rv64-linux-lp64d "$stage/width-$k.mir" "width_mixed::$f" >"$receipt/$k-$f.part" 2>"$receipt/$k-$f.stderr" ||
             { cat "$receipt/$k-$f.stderr" >&2; exit 1; }
         test ! -s "$receipt/$k-$f.stderr"
         mv "$receipt/$k-$f.part" "$receipt/$k-$f.jsonl"

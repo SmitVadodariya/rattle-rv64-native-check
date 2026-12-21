@@ -61,7 +61,7 @@ fn value(x: Rvalue<'_>) -> Result<String,String> {
             Ok(format!("{{\"op\":\"{op}\",\"type\":{t},\"lhs\":{l},\"rhs\":{r}}}"))
         }
         Rvalue::Cast(s,t,v)=>{let s=ty(s)?;let t=ty(t)?;let a=operand(v)?;Ok(format!("{{\"op\":\"cast\",\"from\":{s},\"to\":{t},\"value\":{a}}}"))},
-        _=>Err(String::from("v4 excludes rvalue"))
+        unhandled=>Err(format!("v4 excludes rvalue: {unhandled:?}"))
     }
 }
 
