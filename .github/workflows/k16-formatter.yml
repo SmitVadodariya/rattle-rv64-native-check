@@ -1,0 +1,155 @@
+name: Rattle K16 original Formatter and Printer on physical RV64
+on: workflow_dispatch
+permissions: {}
+concurrency:
+  group: rattle-k16-formatter-rv64
+  cancel-in-progress: false
+env:
+  K16_REV: 029c6d2718808a0420bac2b84eb26351d5197d9c
+  RATTLE_REV: 3b7049c681590b179bb5c748e1e7549987630e6c
+jobs:
+  check:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin and lower original iterator, decimal digits and byte writer MIR
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p stage/k16
+          base="https://raw.githubusercontent.com/SmitVadodariya/rattle/$RATTLE_REV/universal/research"
+          download(){ curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 "$base/$1" -o "stage/$2"; }
+          download k9/evidence/source.json source.json
+          download k5/evidence/positive.antt k5.antt
+          download k8/evidence/positive.antt k8.antt
+          download k10/evidence/core.json core.json
+          download k7/evidence/resolved.json witness.json
+          download k10/evidence/original_edges.json edges.json
+          download k14/lower.py k14.py
+          download k14/original-pins.json pins.json
+          download k14/evidence/generated-stdout.c original-generated.c
+          for p in write-directly write-once io-write io-decode linux-write start-for slice-as-ptr slice-len slice-split-at; do
+            download "k12/evidence/original-$p.txt" "original-$p.txt"
+          done
+          download k15/lower/lower.py k15.py
+          download k15/lower/original-pins.json decimal-pins.json
+          download k15/evidence/generated-decimal.c original-decimal.c
+          download k15/evidence/static-symbols.tsv symbols.tsv
+          for p in spell.txt put-four.txt put-two.txt pairs.raw; do download "k15/evidence/$p" "$p"; done
+          echo 'ea48b19630159f40e207ff5b6a457b11a5f81a4775d4652e44fc31f2dcd1d388  iterator/l2_scalar.s' | sha256sum -c -
+          python3 iterator/lifecycle.py stage
+          python3 stdout/lower_rv64.py stage
+          python3 stdout/decimal_rv64.py stage
+          python3 stdout/decimal_oracle.py stage
+      - name: Reconstruct the pinned Formatter MIR and cross-link its LP64 ABI
+        shell: bash
+        run: |
+          set -euo pipefail
+          k16="https://raw.githubusercontent.com/SmitVadodariya/rattle/$K16_REV/universal/research/k16"
+          fetch(){ curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 "$k16/$1" -o "stage/k16/$2"; }
+          fetch lower/lower.py lower.py
+          fetch lower/original-pins.json pins.json
+          fetch evidence/generated-formatter-batch.c reference.c
+          echo '594a621b10d081308452e7e55cabe422179b537e9fd94bbebdab0caa29cb380f  stage/k16/pins.json' | sha256sum -c -
+          mapfile -t files < <(python3 -c 'import json; print("\n".join(json.load(open("stage/k16/pins.json"))))')
+          [[ "${#files[@]}" -eq 17 ]]
+          for f in "${files[@]}"; do [[ "$f" =~ ^[A-Za-z0-9_-]+\.txt$ ]]; fetch "evidence/$f" "$f"; done
+          python3 formatter/lower_rv64.py stage | tee stage/lowering.txt
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu qemu-user-static
+          cc=(riscv64-linux-gnu-gcc -march=rv64gc -mabi=lp64d -O2 -std=c17 -Wall -Wextra -Werror -static)
+          "${cc[@]}" -Dmain=stdout_auxiliary_test -c stdout/sinks.c -o stage/syscall.o
+          "${cc[@]}" -I stage -I formatter formatter/driver.c stage/syscall.o stage/generated.c stage/rv64-decimal.c stage/rv64-formatter.c \
+            stage/scalar.s stage/lifecycle.s iterator/l2_scalar.s -o stage/formatter.elf
+          readelf -h -l stage/formatter.elf >stage/elf.txt
+          grep -Eq 'Machine:.*RISC-V' stage/elf.txt
+          if grep -qw INTERP stage/elf.txt; then echo 'unexpected interpreter'; exit 1; fi
+          riscv64-linux-gnu-objdump -d --disassemble=write_linux_stdout_boundary stage/formatter.elf >stage/write.disassembly
+          grep -w ecall stage/write.disassembly
+          timeout --kill-after=3s 45s qemu-riscv64-static stage/formatter.elf >stage/qemu.txt 2>stage/qemu-meta.txt
+          cmp stage/expected-040.txt stage/qemu.txt
+          grep -F 'original_formatter_option_cases=13824 actual_batch_cases=1548 lp64_arithmetic_cases=4' stage/qemu-meta.txt
+          grep -F 'scoped_output_lines=65585' stage/qemu-meta.txt
+          python3 formatter/rejections.py stage/controls.txt "$(command -v qemu-riscv64-static)" stage/formatter.elf
+          cp formatter/rejections.py stage
+          cd stage
+          sha256sum formatter.elf expected-040.txt qemu.txt qemu-meta.txt controls.txt rejections.py rv64-formatter.c | tee input.sha256
+          printf 'Rattle_K15=%s\nRattle_K16=%s\nbuild=%s\n' "$RATTLE_REV" "$K16_REV" "$GITHUB_SHA" >provenance.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: k16-formatter-qemu
+          path: |
+            stage/formatter.elf
+            stage/elf.txt
+            stage/write.disassembly
+            stage/expected-040.txt
+            stage/qemu.txt
+            stage/qemu-meta.txt
+            stage/controls.txt
+            stage/input.sha256
+            stage/lowering.txt
+            stage/provenance.txt
+            stage/rejections.py
+            stage/rv64-formatter.c
+          if-no-files-found: error
+          retention-days: 7
+  native:
+    needs: check
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: k16-formatter-qemu
+          path: evidence
+      - name: Verify authentic Printer dispatch and exact framed bytes on physical RV64
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          cd evidence
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          {
+            uname -sm; uname -r
+            grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u
+            for key in model compatible; do
+              p="/sys/firmware/devicetree/base/$key"
+              [[ -r "$p" ]] && tr '\000' '\n' <"$p"
+            done
+            true
+          } | tee host.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' host.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' host.txt
+          sha256sum -c input.sha256
+          chmod 0500 formatter.elf
+          /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/timeout --kill-after=3s 45s "$PWD/formatter.elf" </dev/null >native.txt 2>native-meta.txt
+          cmp expected-040.txt native.txt
+          cmp qemu.txt native.txt
+          cmp native-meta.txt qemu-meta.txt
+          [[ $(wc -l <native.txt) -eq 65585 && $(wc -c <native.txt) -eq 704099 ]]
+          python3 rejections.py physical-controls.txt "$PWD/formatter.elf"
+          cmp controls.txt physical-controls.txt
+          printf 'direct_exec=true scoped_output_lines=65585 bytes=704099 original_formatter=true original_entry=false original_stream=false\n' | tee result.txt
+          cat native-meta.txt physical-controls.txt | tee -a result.txt
+          sha256sum formatter.elf native.txt | tee -a result.txt
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: k16-formatter-physical
+          path: |
+            evidence/host.txt
+            evidence/result.txt
+            evidence/native.txt
+            evidence/native-meta.txt
+            evidence/physical-controls.txt
+            evidence/input.sha256
+            evidence/lowering.txt
+            evidence/provenance.txt
+          if-no-files-found: warn
+          retention-days: 7
