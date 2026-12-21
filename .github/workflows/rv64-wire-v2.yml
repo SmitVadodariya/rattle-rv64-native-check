@@ -1,0 +1,153 @@
+name: RV64 typed Padded closure, emulated then physical LP64D
+on:
+  push:
+    branches: [rv64-wire-v2]
+    paths: ['.github/workflows/rv64-wire-v2.yml', 'rv64-wire-v2/abi.h', 'rv64-wire-v2/admit.py', 'rv64-wire-v2/wire_v2_rv64.py', 'rv64-wire-v2/memory.S', 'rv64-wire-v2/verify.py', 'rv64-wire-v2/trusted-registry.json', 'rv64-wire-v2/trusted-registry.sha256']
+permissions: {}
+jobs:
+  cross:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Materialize only the exact reviewed RV64 producer and independent evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir typed stage
+          gh api 'repos/SmitVadodariya/rattle-rv64-native-check/actions/artifacts/17415275784/zip' >"$RUNNER_TEMP/rv64-v2-producer.zip"
+          printf '%s  %s\n' 'f9632fcf85e5df14f8736e54131b6e524df73701a08d983c255a618b851937f8' "$RUNNER_TEMP/rv64-v2-producer.zip" | sha256sum -c -
+          python3 - "$RUNNER_TEMP/rv64-v2-producer.zip" <<'PY'
+          import sys
+          from pathlib import Path
+          from zipfile import ZipFile
+          keep=('candidate-provenance.json','typed-reader-x64.elf','export-records.rt','app.rt','records.rt','records-mutant.rt','terminal.tsv')
+          keep+=tuple(f'{v}-{k}.jsonl' for v in ('original','mutant') for k in ('app','producer','layout'))
+          keep+=tuple(f'{v}-{k}.mir' for v in ('original','mutant') for k in ('app','records'))
+          keep+=tuple(f'{p}{v}{s}' for v in ('original','mutant') for p,s in (('native-','.status'),('interpreter-','-result.txt')))
+          with ZipFile(sys.argv[1]) as z:
+              assert len(z.namelist())==len(set(z.namelist()))
+              for k in keep:
+                  i=z.getinfo(k)
+                  assert not i.is_dir() and (i.file_size==67017312 if k=='typed-reader-x64.elf' else 0<i.file_size<131072)
+                  Path('typed',k).write_bytes(z.read(i))
+          PY
+          cat typed/terminal.tsv
+          python3 rv64-wire-v2/admit.py typed stage | tee stage/admission.log
+          cp typed/{native-*.status,interpreter-*-result.txt,*.jsonl,*.mir,*.rt} stage/
+          cp rv64-wire-v2/{verify.py,trusted-registry.json} stage/
+      - name: Link separately compiled record producer and caller through LP64D
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu binutils-riscv64-linux-gnu qemu-user-static
+          common=(-march=rv64gc -mabi=lp64d -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-lto -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -Wall -Wextra -Werror)
+          link(){
+            riscv64-linux-gnu-gcc "${common[@]}" -nostdlib -nostartfiles -nodefaultlibs -no-pie -static \
+             -Wl,--gc-sections,--build-id=none,-z,noexecstack,-e,_start rv64-wire/exit.S rv64-wire-v2/memory.S "$@"
+          }
+          for v in original mutant; do
+            for u in app producer; do
+              riscv64-linux-gnu-gcc "${common[@]}" -c "stage/$v-$u.c" -o "stage/$v-$u.o"
+            done
+            riscv64-linux-gnu-nm "stage/$v-app.o" >"stage/$v.app-symbols"
+            riscv64-linux-gnu-nm "stage/$v-producer.o" >"stage/$v.record-symbols"
+            grep -Eq ' U rooted_record_producer$' "stage/$v.app-symbols"
+            grep -Eq ' T rooted_record_producer$' "stage/$v.record-symbols"
+            riscv64-linux-gnu-objdump --reloc "stage/$v-app.o" > "stage/$v.app-relocations"
+            grep -Eq 'R_RISCV_CALL(_PLT)?[[:space:]]+rooted_record_producer' "stage/$v.app-relocations"
+            link "stage/$v-app.o" "stage/$v-producer.o" -o "stage/$v.elf"
+            riscv64-linux-gnu-objdump -d "stage/$v.elf" >"stage/$v.disasm"
+            grep -Eq '(jal|call).*<rooted_record_producer>' "stage/$v.disasm"
+            grep -Eq '[[:space:]]lbu[[:space:]]' "stage/$v.disasm"
+            grep -Eq '[[:space:]]sb[[:space:]]' "stage/$v.disasm"
+            grep -w ecall "stage/$v.disasm"
+          done
+          link stage/original-geometry.c -o stage/geometry.elf
+          for v in oob_u64 bad_root_before_init strict_u8_overflow; do
+            link "stage/$v-app.c" stage/original-producer.o -o "stage/$v.elf"
+          done
+          for b in stage/*.elf; do
+            test -z "$(riscv64-linux-gnu-nm --undefined-only "$b")"
+            readelf -h -l -A "$b" >"$b.info"
+            grep -Eq 'Machine:.*RISC-V' "$b.info"
+            grep -Eq 'Flags:.*double-float ABI' "$b.info"
+            grep -Eq 'Tag_RISCV_stack_align: 16-bytes' "$b.info"
+            python3 -c 'import sys; assert int(sys.argv[1],16)==int(sys.argv[2],16)' \
+              "$(readelf -h "$b" | awk '/Entry point address:/{print $4}')" \
+              "$(riscv64-linux-gnu-nm "$b" | awk '$3=="_start"{print $1}')"
+          done
+      - name: QEMU source oracle, geometry and deliberate rejection-only ELFs
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          python3 stage/verify.py stage stage/qemu.json "$(command -v qemu-riscv64-static)"
+          cd stage
+          sha256sum *.elf *.status *-result.txt qemu.json qemu.json.diag admission.json verify.py *.c *.jsonl *.mir *.rt *.disasm *.app-symbols *.record-symbols *.app-relocations *.elf.info trusted-registry.json > input.sha256
+          printf 'Producer_run=50747679248\nProducer_artifact=17415275784\nProducer_zip=f9632fcf85e5df14f8736e54131b6e524df73701a08d983c255a618b851937f8\nBuild=%s\n' "$GITHUB_SHA" > provenance.txt
+          cat input.sha256
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: rv64-typed-padded-cross
+          path: stage/
+          if-no-files-found: error
+          retention-days: 15
+  physical:
+    needs: cross
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: rv64-typed-padded-cross
+          path: evidence
+      - name: Direct execution of previously verified ELF bytes on physical Linux RV64
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          ulimit -c 0
+          cd evidence
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          {
+            uname -sm; uname -r
+            grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u
+            for key in model compatible; do
+              p="/sys/firmware/devicetree/base/$key"
+              [[ -r "$p" ]] && tr '\000' '\n' <"$p"
+            done
+            true
+          } | tee host.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' host.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' host.txt
+          sha256sum -c input.sha256
+          chmod 0500 *.elf
+          python3 verify.py "$PWD" native.json
+          cmp qemu.json native.json
+          printf 'direct_exec=true typed_cross_crate_call=true c_record_bytes=5 generic_rv64_backend=false rv64_hosted_compiler=false\n' | tee result.txt
+          cat native.json | tee -a result.txt
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: rv64-typed-padded-physical
+          path: |
+            evidence/host.txt
+            evidence/result.txt
+            evidence/native.json
+            evidence/native.json.diag
+            evidence/input.sha256
+            evidence/provenance.txt
+            evidence/admission.json
+          if-no-files-found: warn
+          retention-days: 15
