@@ -21,5 +21,11 @@ end=pre.index("with zipfile.ZipFile(r/'stage5-accepted.zip')",begin)
 pre=pre[:begin]+pre[end:]
 pre=once(pre,"Verified exact 040 native witness, image and twenty Stage 5 object transports.",
               "Verified accepted Stage 5 image and twenty exact object transports.")
+# Source artifact manifests name their origin, not this consuming workflow.
+# Limit those expected provenance values to the two restore invocations; the
+# runner job identity and access token remain scoped to this isolated repo.
+pre=once(pre,"STAGE5_BODY_RUN=50602251255", "GITHUB_REPOSITORY=SmitVadodariya/rattle STAGE5_BODY_RUN=50602251255")
+pre=once(pre,"GITHUB_RUN_ID=50602554108 GITHUB_SHA=27e7a629afb59a87d4d81f37aef1a29c591b58d6",
+             "GITHUB_REPOSITORY=SmitVadodariya/rattle GITHUB_RUN_ID=50602554108 GITHUB_SHA=27e7a629afb59a87d4d81f37aef1a29c591b58d6")
 (out/"export-operations.rt").write_bytes((tail.parent/"export-operations.rt").read_bytes())
 (out/"compile.sh").write_text(pre+tail.read_text())
