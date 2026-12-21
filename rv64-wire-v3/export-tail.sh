@@ -20,7 +20,7 @@ with ZipFile(p) as a:
         if v: assert (repo/'rattle/tests/programs'/v).read_bytes()==b
     u=a.read('frugal-original.rt')
     assert u.count(b'half(84)')==1 and u.count(b'result \xe2\x89\xa1 42')==1
-    assert u.replace(b'half(84)',b'half(80)').replace(b'result \xe2\x89\xa1 42',b'result \xe2\x89\xa1 40')==a.read('frugal-mutant.rt')
+    assert u.replace(b'half(84)',b'half(80)')==a.read('frugal-mutant.rt')
     for n,h in mir.items():
         assert 0<a.getinfo(n).file_size<32768 and a.namelist().count(n)==1
         b=a.read(n);assert sha(b)==h
