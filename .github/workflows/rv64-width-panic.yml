@@ -1,0 +1,168 @@
+name: RV64 report and SIGILL from a genuine checked-add overflow
+on:
+  push:
+    branches: [rv64-width-panic]
+    paths: ['.github/workflows/rv64-width-panic.yml','rv64-width-panic/specialize.py','rv64-width-panic/run.py','rv64-width-panic/linux-entry.S','rv64-width-panic/verify_oracles.py','rv64-width-panic/lower_core.py','rv64-width-panic/materialize.py']
+permissions: {}
+jobs:
+  cross:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify exact public typed-MIR production and real x86-64 oracles
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir stage
+          gh api repos/SmitVadodariya/rattle-rv64-native-check/actions/artifacts/17434405495/zip >"$RUNNER_TEMP/panic-typed.zip"
+          python3 rv64-width-panic/materialize.py "$RUNNER_TEMP/panic-typed.zip" stage
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 \
+            https://raw.githubusercontent.com/anthropics/rattle/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/library/core/src/panicking.rt -o stage/panicking.rt
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 \
+            https://raw.githubusercontent.com/anthropics/rattle/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/library/core/src/process.rt -o stage/process.rt
+          python3 rv64-width-panic/specialize.py stage stage
+          python3 rv64-width-panic/lower_core.py stage stage/lowered-panic.c
+          chmod 0500 stage/*-native-x64.elf
+          python3 rv64-width-panic/run.py stage x64
+          cat stage/x64.json
+      - name: Rebuild the authenticated buffered stdout lifecycle used by the original caller
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/SmitVadodariya/rattle/3b7049c681590b179bb5c748e1e7549987630e6c/universal/research"
+          fetch(){ curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 "$base/$1" -o "stage/$2"; }
+          fetch k14/lower.py k14.py
+          fetch k14/original-pins.json pins.json
+          fetch k14/evidence/generated-stdout.c original-generated.c
+          for p in write-directly write-once io-write io-decode linux-write start-for slice-as-ptr slice-len slice-split-at; do
+            fetch "k12/evidence/original-$p.txt" "original-$p.txt"
+          done
+          base="https://raw.githubusercontent.com/SmitVadodariya/rattle/029c6d2718808a0420bac2b84eb26351d5197d9c/universal/research"
+          fetch k16/evidence/generated-formatter-batch.c formatter-canonical.c
+          fetch k17/evidence/generated-stream.c stream-canonical.c
+          fetch k17/evidence/enter-main.txt authentic-enter.txt
+          fetch k17/evidence/leave-main.txt authentic-leave.txt
+          grep -F '18098866507862808553' stage/authentic-enter.txt
+          grep -F '7110896757933255108' stage/authentic-leave.txt
+          (cd k17-stream && sha256sum -c SHA256SUMS)
+          python3 stdout/lower_rv64.py stage
+          mv stage/generated.c stage/generated-writer.c
+          python3 k17-stream/lower_rv64.py stage/formatter-canonical.c stage/stream-canonical.c stage/generated-lp64-stream.c
+      - name: Verify real linked ELF calls, report ABI, and emulator outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu qemu-user-static
+          ulimit -c 0
+          cc=(riscv64-linux-gnu-gcc -march=rv64gc -mabi=lp64d -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-stack-protector -fno-pic -fno-pie -fno-lto -fno-optimize-sibling-calls -msmall-data-limit=0 -ffunction-sections -fdata-sections -Wall -Wextra -Werror -fno-unwind-tables -fno-asynchronous-unwind-tables)
+          for v in original mutant overflow relocated; do
+            for observer in no yes; do
+              prefix=
+              flags=()
+              if [[ "$observer" == yes ]]; then prefix=observe-; flags=(-DRATTLE_OBSERVE=1); fi
+              bin="stage/$prefix$v.elf"
+              "${cc[@]}" "${flags[@]}" -nostdlib -nostartfiles -nodefaultlibs -static -no-pie \
+                -Wl,--gc-sections,--build-id=none,-z,noexecstack,-e,_start \
+                rv64-width-panic/linux-entry.S rv64-width-runtime/write.S k19-entry/memory.c stage/generated-writer.c stage/generated-lp64-stream.c \
+                stage/lowered-panic.c "stage/$v-original_leaf.c" "stage/$v-rattle_lowered_main.c" -o "$bin"
+              test -z "$(riscv64-linux-gnu-nm --undefined-only "$bin")"
+              readelf -h -l -A "$bin" >"$bin.info"
+              grep -Eq 'Flags:.*double-float ABI' "$bin.info"
+              riscv64-linux-gnu-objdump -dz "$bin" >"$bin.disasm"
+              for symbol in rv64_stream_start original_leaf; do
+                grep -Eq "jal.*<$symbol>" "$bin.disasm"
+              done
+              if [[ "$v" == overflow || "$v" == relocated ]]; then
+                for symbol in rattle_failed_operator_at rv64_linux_report rv64_linux_panic_abort; do
+                  grep -Eq "jal.*<$symbol>" "$bin.disasm"
+                done
+                ! grep -Eq 'jal.*<rv64_stream_leave>' "$bin.disasm"
+                riscv64-linux-gnu-objdump -dz --disassemble=rv64_linux_report "$bin" >"$bin.report"
+                grep -Eq 'li[[:space:]]+a7,287' "$bin.report"
+                grep -w ecall "$bin.report"
+              else
+                grep -Eq 'jal.*<rv64_stream_leave>' "$bin.disasm"
+              fi
+            done
+          done
+          cp rv64-width-panic/run.py stage/
+          python3 stage/run.py stage qemu --qemu "$(command -v qemu-riscv64-static)"
+          cat stage/qemu.json
+          cmp stage/checks/x64/overflow.stderr stage/checks/qemu/overflow.stderr
+          cmp stage/checks/x64/relocated.stderr stage/checks/qemu/relocated.stderr
+          printf 'Typed_input=17434405495\nBuild=%s\n' "$GITHUB_SHA" > stage/provenance.txt
+          find stage -type f -printf '%P\n' | LC_ALL=C sort | (cd stage; xargs -d '\n' sha256sum) > input.sha256
+          mv input.sha256 stage/
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: width-panic-cross
+          path: stage/
+          if-no-files-found: error
+          retention-days: 15
+  physical:
+    needs: cross
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: width-panic-cross
+          path: evidence
+      - shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          ulimit -c 0
+          cd evidence
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          {
+            uname -sm; uname -r
+            grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u
+            for key in model compatible; do
+              p="/sys/firmware/devicetree/base/$key"
+              [[ -r "$p" ]] && tr '\000' '\n' <"$p"
+            done
+            true
+          } | tee host.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' host.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' host.txt
+          sha256sum -c input.sha256
+          chmod 0500 *.elf
+          python3 run.py "$PWD" native
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          def get(s): return json.loads(Path(s+'.json').read_text())
+          q,n,x=get('qemu'),get('native'),get('x64')
+          assert q==n
+          for k in ('overflow','relocated'):
+              a=Path('checks/native',k+'.stderr').read_bytes()
+              assert a==Path('checks/x64',k+'.stderr').read_bytes()
+          PY
+          printf 'direct_exec=true same_elf=true original_normal_path=true checked_add_panic=true\n' | tee result.txt
+          cat native.json | tee -a result.txt
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: width-panic-physical
+          path: |
+            evidence/host.txt
+            evidence/native.json
+            evidence/input.sha256
+            evidence/proof.json
+            evidence/provenance.txt
+            evidence/checks/native/
+            evidence/result.txt
+          if-no-files-found: warn
+          retention-days: 15

@@ -1,0 +1,64 @@
+"""Compare exact x86-64, QEMU and direct physical signal/data observations."""
+from pathlib import Path
+from hashlib import sha256
+import argparse,json,os,re,resource,signal,subprocess
+
+NORM={'original':73,'mutant':91}
+PANIC=('overflow','relocated')
+TRIALS=tuple(NORM)+PANIC
+QM=re.compile(rb'qemu: uncaught target signal 4 \(Illegal instruction\) - core dumped\n$')
+
+def check(x,msg):
+    if not x: raise RuntimeError(msg)
+
+def run(cmd,stderr=subprocess.PIPE):
+    return subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=stderr,
+                          timeout=15,env={'LC_ALL':'C','PATH':os.environ.get('PATH','/usr/bin:/bin')})
+
+def choose(data,key):
+    if key in NORM:return NORM[key],b''
+    return -signal.SIGILL,(data/f'{key}-native.stderr').read_bytes()
+
+def check_one(data,logs,label,key,cmd,qemu):
+    expected_return,report=choose(data,key)
+    n=run(cmd)
+    stderr=n.stderr
+    m=QM.search(stderr) if qemu and key in PANIC else None
+    if m:
+        (logs/f'{label}.emulator-diagnostic').write_bytes(m[0]);stderr=stderr[:m.start()]
+    (logs/f'{label}.stdout').write_bytes(n.stdout)
+    (logs/f'{label}.stderr').write_bytes(stderr)
+    check((n.returncode,n.stdout,stderr)==(expected_return,b'',report),
+          f'{label}: actual signal/stdout/stderr differ: {n.returncode} {n.stdout!r} {n.stderr!r}')
+    return {'returncode':n.returncode,'signal':('SIGILL' if n.returncode==-signal.SIGILL else None),
+            'stdout_bytes':len(n.stdout),'stderr_bytes':len(stderr),'stderr_sha256':sha256(stderr).hexdigest()}
+
+def main(opts):
+    resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+    data=Path(opts.directory).resolve()
+    logs=data/'checks'/opts.mode
+    logs.mkdir(parents=True,exist_ok=True)
+    cases={}
+    if opts.mode=='x64':
+        for key in TRIALS:
+            cmd=[str(data/f'{key}-native-x64.elf')]
+            cases[key]=check_one(data,logs,key,key,cmd,False)
+    else:
+        qemu=opts.mode=='qemu'
+        prefix=[opts.qemu] if qemu else []
+        check(not qemu or opts.qemu,'missing emulator')
+        for obs in ('','observe-'):
+            for key in TRIALS:
+                label=obs+key
+                elf=data/f'{label}.elf'
+                cmd=prefix+[str(elf)]
+                cases[label]=check_one(data,logs,label,key,cmd,qemu)
+                cases[label]['elf_sha256']=sha256(elf.read_bytes()).hexdigest()
+    (data/f'{opts.mode}.json').write_text(json.dumps(cases,sort_keys=True,indent=2)+'\n')
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser()
+    p.add_argument('directory')
+    p.add_argument('mode',choices=('x64','qemu','native'))
+    p.add_argument('--qemu')
+    main(p.parse_args())
