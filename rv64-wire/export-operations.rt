@@ -1,0 +1,173 @@
+// Isolated RV64 Linux LP64D typed-machine-MIR wire v1 exporter.
+// Narrow derivative of the public K25 typed reader at e58412ff442096d67067101425e8e6e37fc5f37a.
+// This x86-hosted tool reads packed typed MIR anew. It never reads a Wasm JSON packet,
+// derives x86 target geometry, or promises that generic target-dependent MIR is portable.
+// No debug/pretty IR formatter is used here. The wrapper publishes only complete,
+// successfully exported data with its input/compiler/digest provenance.
+#![dialect(Rust)]
+use cli::{disk, header::Kind};
+use codegen::Unit;
+use limits::CompilationConfig;
+use mir::{Body, Entry, IntTy, Intrinsic, List, Operand, Place, Rvalue, Statement, Term, Ty};
+use mir_library::Foreign;
+
+#[unconfined]
+fn scalar(ty: Ty) -> Result<&'static str, String> {
+    match ty {
+        Ty::Int(IntTy::U8) => Ok("u8"),
+        Ty::Int(IntTy::U32) => Ok("u32"),
+        Ty::Unit => Ok("unit"),
+        Ty::Usize => Ok("uword"),
+        Ty::NonNull => Ok("nonnull"),
+        Ty::RawPointer => Ok("raw_pointer"),
+        _ => Err(String::from("v1 rejects type")),
+    }
+}
+
+#[unconfined]
+fn operand(op: Operand) -> Result<String, String> {
+    match op {
+        Operand::Copy(i) => Ok(format!("{{\"copy\":{i}}}")),
+        Operand::Constant(ty, n) => {
+            let t=scalar(ty)?;
+            if !matches!(t,"u8" | "u32" | "unit" | "uword") ||
+               (t=="u8" && n>255) || (t=="unit" && n!=0) || (t=="u32" && n>4294967295) {
+                return Err(String::from("v1 rejects constant bits"));
+            }
+            Ok(format!("{{\"const\":{{\"type\":\"{t}\",\"bits\":{n}}}}}"))
+        }
+        _ => Err(String::from("v1 rejects operand")),
+    }
+}
+
+#[unconfined]
+fn place(p: Place<'_>) -> Result<String, String> {
+    if p.projections.len()!=0 { return Err(String::from("v1 rejects projected Place")); }
+    let Operand::Copy(i)=p.pointer else { return Err(String::from("v1 rejects Place base")); };
+    let t=scalar(p.ty)?;
+    if t!="u8" { return Err(String::from("v1 rejects Place extent")); }
+    Ok(format!("{{\"local\":{i},\"type\":\"{t}\"}}"))
+}
+
+#[unconfined]
+fn unsigned_args(mut args: List<'_, Operand>, n: usize) -> Result<String, String> {
+    if args.len()!=n { return Err(String::from("v1 rejects intrinsic arity")); }
+    let Some(a)=args.next() else { return Err(String::from("v1 missing operand")); };
+    let a=operand(a)?;
+    if n==1 { return Ok(a); }
+    let Some(b)=args.next() else { return Err(String::from("v1 missing second operand")); };
+    let b=operand(b)?;
+    Ok(format!("{a},{b}"))
+}
+
+#[unconfined]
+fn value(x: Rvalue<'_>) -> Result<String, String> {
+    match x {
+        Rvalue::Operand(o) => {
+            let o=operand(o)?;
+            Ok(format!("{{\"op\":\"operand\",\"value\":{o}}}"))
+        }
+        Rvalue::AddressOf(p) => {
+            let p=place(p)?;
+            Ok(format!("{{\"op\":\"address_of\",\"place\":{p}}}"))
+        }
+        Rvalue::Load(p) => {
+            let p=place(p)?;
+            Ok(format!("{{\"op\":\"load\",\"place\":{p}}}"))
+        }
+        Rvalue::Intrinsic(Intrinsic::Addr, args) => {
+            let a=unsigned_args(args,1)?;
+            Ok(format!("{{\"op\":\"addr\",\"args\":[{a}]}}"))
+        }
+        Rvalue::Intrinsic(Intrinsic::WithAddr, args) => {
+            let a=unsigned_args(args,2)?;
+            Ok(format!("{{\"op\":\"with_addr\",\"args\":[{a}]}}"))
+        }
+        _ => Err(String::from("v1 rejects rvalue")),
+    }
+}
+
+#[unconfined]
+fn body(items: Body<'_>, depth: u32, count: &mut u32) -> Result<(),String> {
+    if depth>8 { return Err(String::from("v1 depth exceeds budget")); }
+    for st in items {
+        *count += 1;
+        if *count>256 { return Err(String::from("v1 statement count exceeds budget")); }
+        match st {
+            Statement::Assign(dst, v) => {
+                let v=value(v)?;
+                println!("{{\"op\":\"assign\",\"dst\":{dst},\"value\":{v}}}");
+            }
+            Statement::Store(p,v) => {
+                let p=place(p)?;
+                let v=operand(v)?;
+                println!("{{\"op\":\"store\",\"place\":{p},\"value\":{v}}}");
+            }
+            Statement::WithStorage(dst,t,inside) => {
+                let t=scalar(t)?;
+                if t!="u8" { return Err(String::from("v1 rejects storage extent")); }
+                println!("{{\"op\":\"storage\",\"dst\":{dst},\"type\":\"{t}\"}}");
+                body(inside,depth+1,count)?;
+                println!("{{\"op\":\"end_storage\"}}");
+            }
+            Statement::Return(o) => {
+                let o=operand(o)?;
+                println!("{{\"op\":\"return\",\"value\":{o}}}");
+            }
+            _ => return Err(String::from("v1 rejects statement")),
+        }
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn run(args: &[String]) -> Result<(),String> {
+    let target=args[1].as_str();
+    if target!="rv64-linux-lp64d" { return Err(String::from("unrecognized v1 target")); }
+    let selector=args[3].as_str();
+    if selector.is_empty() || selector.len()>128 ||
+       !selector.as_bytes().iter().all(|b| b.is_ascii_alphanumeric() || *b==b'_' || *b==b':') {
+        return Err(String::from("bad function selector"));
+    }
+    let (_, (unit, foreign)) =
+        disk::read_with_limits::<(Unit, Foreign)>(args[2].as_str(), Kind::Mir, CompilationConfig::default())?;
+    if foreign.names().len()!=0 { return Err(String::from("v1 rejects foreign symbols")); }
+    for found in unit.functions() {
+        if found.name().as_str()!=selector { continue; }
+        let f=found.item().get();
+        if f.parameters.len()!=0 || f.variables.len()>64 ||
+           f.generics.parameter_count!=0 || f.generics.terms.len()>32 || !matches!(f.entry,Entry::Start) {
+            return Err(String::from("v1 rejects entry, arguments or type parameters"));
+        }
+        let result=scalar(f.result)?;
+        if result!="u8" { return Err(String::from("v1 only allows byte status result")); }
+        let id=found.id().to_bits();
+        let locals=f.variables.len();
+        let terms=f.generics.terms.len();
+        println!("{{\"wire\":\"rattle.typed-mir\",\"version\":1,\"target\":\"rv64-linux-lp64d\",\"pointer_bits\":64,\"byte_order\":\"little\",\"function\":\"{selector}\",\"item_id\":\"{id}\",\"result\":\"{result}\",\"locals\":{locals},\"terms\":{terms}}}");
+        for term in f.generics.terms {
+            let Term::Type(t)=term else { return Err(String::from("v1 rejects non-scalar type term")); };
+            let t=scalar(t)?;
+            println!("{{\"term\":\"{t}\"}}");
+        }
+        for ty in f.variables {
+            let ty=scalar(ty)?;
+            println!("{{\"local\":\"{ty}\"}}");
+        }
+        let mut count=0;
+        body(f.body,0,&mut count)?;
+        println!("{{\"complete\":{count}}}");
+        return Ok(());
+    }
+    Err(String::from("typed function not found"))
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let args: Vec<String>=std::env::args().collect();
+    if args.len()!=4 { return 2; }
+    match run(args.as_slice()) {
+        Ok(())=>0,
+        Err(e)=>{ eprintln!("{e}"); 2 }
+    }
+}

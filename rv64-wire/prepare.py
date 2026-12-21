@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Build on the public pinned Stage5 capsule, without x86 fixture execution."""
+import hashlib,sys
+from pathlib import Path
+root,out,tail=map(Path,sys.argv[1:])
+out.mkdir(exist_ok=True)
+static="9956ed0e130650c6f55972c27ff627444f58354b"
+p=(root/"universal/tools/stage-five-iterator.sh").read_bytes()
+assert hashlib.sha256(p).hexdigest()=="806de28af82e635cdd5fbea56b5dd8b27b5f75e28f5a4d7d325e115c10757ad6"
+script=p.decode()
+pre=script.split("phase=sealed-core-input\n")[0]
+assert len(pre)<len(script) and "phase=reader-link" in pre
+def once(s,old,new):
+    assert s.count(old)==1,old
+    return s.replace(old,new)
+pre=once(pre,'$(git rev-parse HEAD) == "$GITHUB_SHA"',f'$(git rev-parse HEAD) == "{static}"')
+pre=once(pre,"receipt=$RUNNER_TEMP/stage5-040-iterator","receipt=$RUNNER_TEMP/rv64-typed-producer")
+pre=once(pre,'"$repo/universal/tools/stage-five-iterator-reader.rt"','"$RV64_P0/export-operations.rt"')
+begin=pre.index("exact_file(r/'native040.zip'")
+end=pre.index("with zipfile.ZipFile(r/'stage5-accepted.zip')",begin)
+pre=pre[:begin]+pre[end:]
+pre=once(pre,"Verified exact 040 native witness, image and twenty Stage 5 object transports.",
+              "Verified accepted Stage 5 image and twenty exact object transports.")
+(out/"export-operations.rt").write_bytes((tail.parent/"export-operations.rt").read_bytes())
+(out/"compile.sh").write_text(pre+tail.read_text())
