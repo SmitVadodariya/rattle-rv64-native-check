@@ -60,7 +60,8 @@ static int full(void){
     check(rv64_stream_flush()==ENOSPC&&rv64_stream_state()==state(1,0,7,1),"real ENOSPC keeps bytes pending");
     const int r=(int)rv64_stream_leave(37);
     if(r!=37)return 102;
-    (void)write(2,"ENOSPC-preserved-status-and-pending\n",sizeof "ENOSPC-preserved-status-and-pending\n"-1u);
+    static const char msg[]="ENOSPC-preserved-status-and-pending\n";
+    if(write(2,msg,sizeof msg-1u)!=(ssize_t)(sizeof msg-1u))return 103;
     return r;
 }
 static int eagain(void){
@@ -76,7 +77,7 @@ static void saw_alarm(int signo){
     (void)signo;
     const int saved=errno;
     signaled=1;
-    (void)write(2,"INTERRUPTED\n",12);
+    if(write(2,"INTERRUPTED\n",12)!=12)_exit(104);
     errno=saved;
 }
 static int eintr(void){
