@@ -117,17 +117,24 @@ fn run(args: &[String]) -> Result<(),String> {
             let p=f.parameters.len();let v=f.variables.len();let g=f.generics.parameter_count;let t=f.generics.terms.len();
             return Err(format!("v4 excludes call ABI: parameters={p} variables={v} generics={g} terms={t}"));
         }
-        // The fixed-width visitor refuses Ty::Term in operands, locals, parameters,
-        // results and instructions. These scalar type-table entries may be recorded
-        // by the front end for explicit source casts/comparisons, but are inert here.
+        // Bound inert metadata; body visitors below never resolve terms.
+        // Actual runtime parameter/result/operand/operation types must be concrete.
+        // No Ty::Term may enter emitted executable expressions, and a generic
+        // call with any runtime type arguments is still rejected.
+        let mut metadata=String::new();
         for term in f.generics.terms.clone() {
-            let Term::Type(t)=term else {return Err(String::from("v4 excludes non-scalar term"))};
-            let _=ty(t)?;
+            let label=match term {
+                Term::Type(_)=>"type", Term::Impl(_,_)=>"impl", Term::Named(_,_)=>"named",
+                Term::Part(_,_)=>"part", Term::Const(_)=>"const", Term::Apply(_,_)=>"apply",
+                _=>return Err(String::from("v4 excludes aggregate/incompatible term metadata")),
+            };
+            if !metadata.is_empty() {metadata.push(',');}
+            metadata.push_str(format!("\"{label}\"").as_str());
         }
         let i=found.id().to_bits();let n=f.variables.len();let t=f.parameters.len();let r=ty(f.result)?;
         if matches!(f.result,Ty::NonNull | Ty::RawPointer) {return Err(String::from("v4 cannot claim pointer result ownership"));}
         if !matches!(f.result,Ty::Int(IntTy::U8) | Ty::Int(IntTy::U32) | Ty::Int(IntTy::U64)) {return Err(String::from("RV64 v4 admits only u8/u32/u64 result"));}
-        println!("{{\"wire\":\"rattle.typed-mir\",\"version\":4,\"target\":\"rv64-linux-lp64d\",\"pointer_bits\":64,\"byte_order\":\"little\",\"kind\":\"function\",\"name\":\"{selector}\",\"item_id\":\"{i}\",\"result\":{r},\"locals\":{n},\"parameters\":{t}}}");
+        println!("{{\"wire\":\"rattle.typed-mir\",\"version\":4,\"target\":\"rv64-linux-lp64d\",\"pointer_bits\":64,\"byte_order\":\"little\",\"kind\":\"function\",\"name\":\"{selector}\",\"item_id\":\"{i}\",\"result\":{r},\"locals\":{n},\"parameters\":{t},\"inert_terms\":[{metadata}]}}");
         for x in f.parameters {let x=ty(x)?;println!("{{\"parameter\":{x},\"mode\":\"copy_scalar\"}}");}
         for x in f.variables {let x=ty(x)?;println!("{{\"local\":{x}}}");}
         let mut count=0;body(f.body,0,&mut count)?;
