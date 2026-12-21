@@ -1,0 +1,14 @@
+
+stage/original.elf:     file format elf64-littleriscv
+
+
+Disassembly of section .text:
+
+0000000000010102 <rattle_lowered_main>:
+   10102:	1141                	addi	sp,sp,-16
+   10104:	000107a3          	sb	zero,15(sp)
+   10108:	479d                	li	a5,7
+   1010a:	00f107a3          	sb	a5,15(sp)
+   1010e:	00f14503          	lbu	a0,15(sp)
+   10112:	0141                	addi	sp,sp,16
+   10114:	8082                	ret

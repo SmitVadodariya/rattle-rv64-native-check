@@ -1,0 +1,14 @@
+
+stage/original.elf:     file format elf64-littleriscv
+
+
+Disassembly of section .text:
+
+00000000000100e8 <_start>:
+   100e8:	00002197          	auipc	gp,0x2
+   100ec:	82e18193          	addi	gp,gp,-2002 # 11916 <__global_pointer$>
+   100f0:	012000ef          	jal	10102 <rattle_lowered_main>
+   100f4:	0ff57513          	zext.b	a0,a0
+   100f8:	05d00893          	li	a7,93
+   100fc:	00000073          	ecall
+   10100:	9002                	ebreak

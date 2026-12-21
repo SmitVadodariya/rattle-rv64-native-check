@@ -1,0 +1,26 @@
+{
+  "schema": "rattle.typed-mir.provenance",
+  "version": 1,
+  "target": "rv64-linux-lp64d",
+  "upstream": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+  "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "compiler_archive_sha256": "296aadda92b9371d75bcb51f642f4d8d1b000f59680c35b117fb8852aeb4c497",
+  "typed_exporter_elf_sha256": "c624ffe2c51622d6d8c8ef3d082fab32d0bfb40ca0522c4859c2a46b57ac6fe3",
+  "typed_exporter_source_sha256": "8ac0c8f59fc1c3b7e2476e40e7c64ae6e0db30e00c5f4336240dabcd6f58f3b9",
+  "cases": {
+    "original": {
+      "packet_sha256": "b1ef0571e31badf6fcc2e7ef1d786b6a15ad5895bb51f7eb83f4f4ab4f120ace",
+      "packed_mir_sha256": "29827ea8a5161867399b6ddf7dc8af2e59b5231d7bafbc8f5abdaac11548fc2c",
+      "rattle_source_sha256": "ecf8c8f1816afd47d87b38fbc5a31b8a203253a2e008da42c9dabc86944a8206",
+      "native_status_digest": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58",
+      "interpreter_status_digest": "14f01d37adbb46ba1208fb2cbeba189f7304221fbebe03050f3b7933ee786086"
+    },
+    "mutant": {
+      "packet_sha256": "6659cc2e515b4aa70f0395eb4a23d53afed92215bb2ee1355759314e65b09e90",
+      "packed_mir_sha256": "042680fed893459f58dcfd7409affe3f1c567bcc0e3a2f25467dad48e5dd3ab7",
+      "rattle_source_sha256": "703343055991b2a5f08d37256cc247f7d7c7c26963b2e50af787a5b635347e91",
+      "native_status_digest": "1686d416d219177d07a9ea4d2d3e8db1b54682e103072e4d9cfc65ad6770707e",
+      "interpreter_status_digest": "81a23c0b3fd36e97fa18bc02717bbf57de6e77c2f457f67ead0d7e1da5e73e03"
+    }
+  }
+}

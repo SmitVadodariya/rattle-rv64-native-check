@@ -1,0 +1,22 @@
+{
+  "mutant": {
+    "elf_class": 64,
+    "elf_flags": 5,
+    "elf_runtime_loader": false,
+    "elf_sha256": "94326ec910fb99a72d9229f38e060e9a47238fe27ce008e34447230266b53602",
+    "entry": 65768,
+    "exit_status": 221,
+    "stderr_bytes": 0,
+    "stdout_bytes": 0
+  },
+  "original": {
+    "elf_class": 64,
+    "elf_flags": 5,
+    "elf_runtime_loader": false,
+    "elf_sha256": "a53af60f35b0173d9ffd6da589acc0ee22a8d4f2b9fe5f13c803ba857fe51160",
+    "entry": 65768,
+    "exit_status": 7,
+    "stderr_bytes": 0,
+    "stdout_bytes": 0
+  }
+}

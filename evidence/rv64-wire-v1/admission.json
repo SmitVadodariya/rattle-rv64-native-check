@@ -1,0 +1,62 @@
+{
+  "cases": {
+    "mutant": {
+      "events": 13,
+      "item_id": "17422456465260797478",
+      "provenance": {
+        "interpreter_status_digest": "81a23c0b3fd36e97fa18bc02717bbf57de6e77c2f457f67ead0d7e1da5e73e03",
+        "native_status_digest": "1686d416d219177d07a9ea4d2d3e8db1b54682e103072e4d9cfc65ad6770707e",
+        "packed_mir_sha256": "042680fed893459f58dcfd7409affe3f1c567bcc0e3a2f25467dad48e5dd3ab7",
+        "packet_sha256": "6659cc2e515b4aa70f0395eb4a23d53afed92215bb2ee1355759314e65b09e90",
+        "rattle_source_sha256": "703343055991b2a5f08d37256cc247f7d7c7c26963b2e50af787a5b635347e91"
+      },
+      "selector": "operations::main"
+    },
+    "original": {
+      "events": 13,
+      "item_id": "17422456465260797478",
+      "provenance": {
+        "interpreter_status_digest": "14f01d37adbb46ba1208fb2cbeba189f7304221fbebe03050f3b7933ee786086",
+        "native_status_digest": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58",
+        "packed_mir_sha256": "29827ea8a5161867399b6ddf7dc8af2e59b5231d7bafbc8f5abdaac11548fc2c",
+        "packet_sha256": "b1ef0571e31badf6fcc2e7ef1d786b6a15ad5895bb51f7eb83f4f4ab4f120ace",
+        "rattle_source_sha256": "ecf8c8f1816afd47d87b38fbc5a31b8a203253a2e008da42c9dabc86944a8206"
+      },
+      "selector": "operations::main"
+    }
+  },
+  "checked_target_uword_bits": 64,
+  "independently_pinned_registry_sha256": "05b862fbd2aef754b5933f7d14e9832a19987e6e0c02200e875066933fb03f8a",
+  "item_id": "17422456465260797478",
+  "rejected": {
+    "bad_byte_order_big": "target ABI mismatch",
+    "bad_pointer_bits_32": "target ABI mismatch",
+    "bad_pointer_bits_True": "target ABI mismatch",
+    "bad_target_wasm32-wasi-preview1": "target ABI mismatch",
+    "different_live_root": "forged/different root address",
+    "duplicate": "duplicate JSON key",
+    "forged_address": "forged/different root address",
+    "offset": "unexpected/missing record keys",
+    "stale_root": "scope/lifetime ended",
+    "truncated": "bounded complete wire required",
+    "u32_overflow": "integer out of range",
+    "unapproved_case": "unapproved receipt identity",
+    "uninitialized": "load before the root was initialized",
+    "unknown_opcode": "unsupported statement",
+    "uword_overflow": "integer out of range",
+    "wide_place": "unsupported place type or extent",
+    "wrong_compiler": "wrong compiler/upstream/target provenance",
+    "wrong_exporter_binary": "typed_exporter_elf_sha256 integrity mismatch",
+    "wrong_exporter_source": "typed_exporter_source_sha256 integrity mismatch",
+    "wrong_interpret": "interpreter_status_digest integrity mismatch",
+    "wrong_item": "not the pinned compiler function identity",
+    "wrong_mir": "packed_mir_sha256 integrity mismatch",
+    "wrong_native": "native_status_digest integrity mismatch",
+    "wrong_packet": "packet_sha256 integrity mismatch",
+    "wrong_registry_target": "wrong compiler/upstream/target provenance",
+    "wrong_selector": "not the pinned compiler function identity",
+    "wrong_source": "rattle_source_sha256 integrity mismatch"
+  },
+  "selector": "operations::main",
+  "target": "rv64-linux-lp64d"
+}
