@@ -1,0 +1,107 @@
+name: Rebuild exact original-fork RV64 port and verify on physical TH1520
+on:
+  push:
+    branches: [rv64-fork-integration]
+    paths: ['.github/workflows/rv64-fork-integration.yml']
+permissions: {}
+jobs:
+  cross:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    permissions:
+      actions: read
+      contents: read
+    env:
+      ORIGINAL_PORT_SHA: '9556cc6b5e1dc87ddc010de29d6c528e47c98fa6'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SmitVadodariya/rattle
+          ref: '9556cc6b5e1dc87ddc010de29d6c528e47c98fa6'
+          sparse-checkout: universal/ports/rv64
+          path: original
+          persist-credentials: false
+      - name: Verify exact original-fork checkout and fetch pinned public producer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C original rev-parse HEAD)" = "$ORIGINAL_PORT_SHA"
+          gh api repos/SmitVadodariya/rattle-rv64-native-check/actions/artifacts/17423300584/zip > "$RUNNER_TEMP/rv64-original-fork-producer.zip"
+          echo "3587f194bdfbf655b937468d254bca582ebe5e237d81906af4b65c7d7fa3bad6  $RUNNER_TEMP/rv64-original-fork-producer.zip" | sha256sum -c -
+      - name: Run the port's actual checkout build and original runtime refusal
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu binutils-riscv64-linux-gnu qemu-user-static
+          tool=original/universal/ports/rv64
+          bash "$tool/build.sh" "$RUNNER_TEMP/rv64-original-fork-producer.zip" "$PWD/result" "$(command -v qemu-riscv64-static)"
+          python3 "$tool/check-runtime-boundary.py" | tee result/stage/original-runtime-refusal.json
+          python3 "$tool/replay.py" "$PWD/saved-replay" "$(command -v qemu-riscv64-static)"
+          cp saved-replay/replay.json result/stage/historical-replay.json
+          printf 'Original_repository=SmitVadodariya/rattle\nOriginal_candidate=%s\nIsolated_evidence_workflow=%s\n' "$ORIGINAL_PORT_SHA" "$GITHUB_SHA" > result/stage/checkout.txt
+          (
+            cd result/stage
+            sha256sum original-runtime-refusal.json historical-replay.json checkout.txt >> input.sha256
+            sha256sum -c input.sha256
+          )
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: rattle-fork-port-cross
+          path: result/stage/
+          if-no-files-found: error
+          retention-days: 15
+  physical:
+    needs: cross
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: rattle-fork-port-cross
+          path: evidence
+      - name: Direct native execution of the exact verified original-fork ELF
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          cd evidence
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          {
+            uname -sm; uname -r
+            grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u
+            for key in model compatible; do
+              p="/sys/firmware/devicetree/base/$key"
+              [[ -r "$p" ]] && tr '\000' '\n' <"$p"
+            done
+            true
+          } | tee host.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' host.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' host.txt
+          grep -Fx 'Original_candidate=9556cc6b5e1dc87ddc010de29d6c528e47c98fa6' checkout.txt
+          sha256sum -c input.sha256
+          ulimit -c 0
+          chmod 0500 *.elf
+          python3 verify.py "$PWD" native.json
+          cmp qemu.json native.json
+          printf 'direct_exec=true fork_checkout=true runtime_original_claim=false\n' > result.txt
+          cat checkout.txt native.json >>result.txt
+          cat result.txt
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: rattle-fork-port-physical
+          path: |
+            evidence/host.txt
+            evidence/result.txt
+            evidence/native.json
+            evidence/native.json.diag
+            evidence/input.sha256
+            evidence/checkout.txt
+            evidence/port-inputs.sha256
+            evidence/original-runtime-refusal.json
+          if-no-files-found: warn
+          retention-days: 15
