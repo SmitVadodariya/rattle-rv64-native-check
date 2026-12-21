@@ -65,12 +65,15 @@ jobs:
           cmp stage/expected-040.txt stage/qemu.txt
           grep -F 'scoped_output_lines=65585' stage/qemu-meta.txt
           ulimit -c 0
+          riscv64-linux-gnu-objdump -d --disassemble=rattle_spell_lp64 stage/composed.elf >stage/window.disassembly
+          grep -w ebreak stage/window.disassembly
+          expected_trap=$((128+$(kill -l TRAP)))
           for case in null short long; do
             set +e
             timeout --kill-after=3s 10s qemu-riscv64-static stage/composed.elf "$case" >/dev/null 2>stage/"$case".err
             rc=$?
             set -e
-            test "$rc" -eq 132
+            test "$rc" -eq "$expected_trap"
             printf '%s rejected with trap %s\n' "$case" "$rc" >>stage/window-controls.txt
           done
           cd stage
