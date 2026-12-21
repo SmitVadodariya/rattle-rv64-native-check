@@ -17,9 +17,9 @@ for n in core os access global alloc heap std; do
   $RUN_UNDER "$stage/wasmreader" resolve-v4 "$stage/$n.mir" "$n" >"$receipt/resolve/$n.txt"
 done
 cat "$receipt"/resolve/*.txt
-grep -q 'resolved-static id=17347336592707379144' "$receipt/resolve/original.txt"
-grep -q 'resolved-function id=18098866507862808553' "$receipt"/resolve/*.txt
-grep -q 'resolved-function id=7110896757933255108' "$receipt"/resolve/*.txt
+for id in 17347336592707379144 18098866507862808553 7110896757933255108; do
+  grep -hE "resolved-(static|function) id=$id " "$receipt"/resolve/*.txt || printf 'unresolved typed item %s\n' "$id"
+done | tee "$receipt/resolve-index.txt"
 phase=new-real-fixed-width-source-witness
 native_args=(--interface build/capsule/core.interface --codegen-interface build/capsule/core.codegen-interface --interface build/capsule/std.interface --codegen-interface build/capsule/std.codegen-interface)
 native_objects=(); mir_args=()

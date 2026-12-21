@@ -182,7 +182,7 @@ fn resolve(args: &[String]) -> Result<(),String> {
     for found in unit.declarations() {
         let id=found.id().to_bits();
         if id != 17347336592707379144 {continue;}
-        let n=found.name();
+        let n=found.name().as_str();
         match found.item().get() {
             Declaration::Static(s)=> {
                 let rw=s.writable;
@@ -198,7 +198,7 @@ fn resolve(args: &[String]) -> Result<(),String> {
     for found in unit.functions() {
         let id=found.id().to_bits();
         if !matches!(id,18098866507862808553|7110896757933255108|2466604359787714382|2483081117579014608){continue;}
-        let nm=found.name();
+        let nm=found.name().as_str();
         let f=found.item().get();
         let ps=f.parameters;
         let result=f.result;
