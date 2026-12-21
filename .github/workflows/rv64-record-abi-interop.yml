@@ -1,0 +1,77 @@
+name: Verify real five-byte Rattle records across GCC and Clang on Linux RV64
+on:
+  push:
+    branches: [rv64-record-abi-interop]
+    paths: ['.github/workflows/rv64-record-abi-interop.yml']
+permissions: {}
+jobs:
+  build:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SmitVadodariya/rattle
+          ref: 8ebe53ab40df67dce847d27dbeb3bb487da9f922
+          sparse-checkout: universal/ports/rv64/record-interop
+          persist-credentials: false
+      - name: Build eight static LP64D interop executables and compare QEMU output with source oracles
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          test "$(git rev-parse HEAD)" = '8ebe53ab40df67dce847d27dbeb3bb487da9f922'
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang gcc-riscv64-linux-gnu binutils-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user-static
+          gate=universal/ports/rv64/record-interop/gate.py
+          python3 "$gate" build stage
+          python3 "$gate" verify stage stage/qemu.json "$(command -v qemu-riscv64-static)"
+          cp "$gate" stage/gate.py
+          printf '%s\n' '8ebe53ab40df67dce847d27dbeb3bb487da9f922' > stage/source-commit.txt
+          cd stage
+          sha256sum *.elf gate.py qemu.json source-commit.txt > manifest.sha256
+          cat compilers.txt qemu.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: record-interop-build
+          path: stage
+          if-no-files-found: error
+          retention-days: 15
+  physical:
+    needs: build
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: record-interop-build
+          path: stage
+      - name: Verify eight identical ELF files by direct execution on the authorized board
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          cd stage
+          sha256sum -c manifest.sha256
+          [[ "$(uname -sm)" == "Linux riscv64" ]]
+          { uname -sm; uname -r; tr '\000' '\n' </sys/firmware/devicetree/base/model; tr '\000' '\n' </sys/firmware/devicetree/base/compatible; } | tee host.txt
+          grep -Eiq 'thead|t-head|c910|th1520' host.txt
+          if grep -Eiq 'qemu|riscv-virt' host.txt; then exit 1; fi
+          python3 gate.py verify . physical.json
+          cmp qemu.json physical.json
+          cat physical.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: record-interop-board
+          if-no-files-found: error
+          retention-days: 15
+          path: |
+            stage/host.txt
+            stage/physical.json
+            stage/qemu.json
+            stage/compilers.txt
+            stage/symbols.json
+            stage/source-commit.txt
+            stage/manifest.sha256
