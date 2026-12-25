@@ -1,0 +1,112 @@
+name: Genuine K44 typed nested loops on physical RV64
+on:
+  push:
+    branches: [rv64-k44-loop-20261226]
+    paths: ['rv64-k44-loop/**','.github/workflows/rv64-k44-loop.yml']
+permissions: {}
+jobs:
+  cross:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch original K44 typed source-only compiler and native receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir loop-stage
+          url='https://raw.githubusercontent.com/SmitVadodariya/rattle/b66f59988ef831813464254e9b13dfd581836caa/universal/research/k44/evidence/native.zip'
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 60 "$url" -o loop-stage/original-k44.zip
+          echo '516a2e5f5837041d76648ebe677fff86efc0e5a6d0b347cf97a0782a23c4c889  loop-stage/original-k44.zip' | sha256sum -c -
+      - name: Compile structured typed loops and check real source roots
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+          python3 rv64-k44-loop/build.py loop-stage/original-k44.zip loop-stage cc host | tee loop-stage/host-build.txt
+          python3 rv64-k44-loop/validate.py "$PWD/loop-stage" host | tee loop-stage/host-check.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu
+          python3 rv64-k44-loop/build.py loop-stage/original-k44.zip loop-stage riscv64-linux-gnu-gcc rv64 | tee loop-stage/rv64-build.txt
+          for k in exact swapped wrong_high; do
+            for variant in "$k-rv64" "$k-rv64-observe"; do
+              file=loop-stage/$variant.elf
+              readelf -h -l -A "$file" > "$file.info"
+              grep -F 'double-float ABI' "$file.info"
+              if grep -E 'INTERP|Requesting program interpreter' "$file.info"; then exit 1; fi
+              riscv64-linux-gnu-objdump -d --disassemble=rattle_lowered_main "$file" > "$file.main"
+              [[ "$(grep -Fc '<original_mix>' "$file.main")" == 4 ]]
+              riscv64-linux-gnu-objdump -d --disassemble=original_mix "$file" > "$file.helper"
+              riscv64-linux-gnu-objdump -d --disassemble=_start "$file" > "$file.entry"
+              grep -F '<rattle_lowered_main>' "$file.entry"
+            done
+          done
+          mkdir loop-stage/src
+          cp -r rv64-k44-loop loop-stage/src/
+          mkdir loop-stage/src/k19-entry loop-stage/src/rv64-width-panic
+          cp k19-entry/memory.c loop-stage/src/k19-entry/
+          cp rv64-width-panic/linux-entry.S loop-stage/src/rv64-width-panic/
+          printf 'candidate=%s\noriginal=b66f59988ef831813464254e9b13dfd581836caa\n' "$GITHUB_SHA" > loop-stage/provenance
+          (cd loop-stage && find . -type f | LC_ALL=C sort | xargs sha256sum) > "$RUNNER_TEMP/manifest"
+          cp "$RUNNER_TEMP/manifest" loop-stage/manifest
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: k44-loop-cross
+          path: loop-stage/
+          if-no-files-found: error
+          retention-days: 15
+  physical:
+    needs: cross
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: k44-loop-cross
+          path: loop-stage
+      - name: Execute physical nested loop roots and raw helper/loop/exit traces
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+          cd loop-stage
+          sha256sum -c manifest
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          { uname -sm; uname -r; grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u; for key in model compatible; do p="/sys/firmware/devicetree/base/$key"; [[ ! -r "$p" ]] || tr '\000' '\n' <"$p"; done; } > board.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' board.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' board.txt
+          chmod 0500 *-rv64*.elf
+          python3 src/rv64-k44-loop/validate.py "$PWD" rv64 | tee physical-check.txt
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          a,b=[json.loads(Path(k+'-results.json').read_bytes()) for k in ('host','rv64')]
+          assert set(a)==set(b)=={'exact','swapped','wrong_high'}
+          for k in b:
+              assert a[k]['counters']==b[k]['counters']
+              for x,y in zip(a[k]['results'],b[k]['results'],strict=True):
+                  assert all(x[q]==y[q] for q in ('observed','argv','rc','stdout','stderr_sha256','stderr_length'))
+                  assert Path(x['stderr_file']).read_bytes()==Path(y['stderr_file']).read_bytes()
+                  name=k+'-rv64'+('-observe' if y['observed'] else '')+'.elf'
+                  assert y['machine']==243 and y['sha256']==hashlib.sha256(Path(name).read_bytes()).hexdigest()
+          print('Six physical root images; exact loop header, structured exit and mixed-width helper trace bytes.')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: k44-loop-physical
+          path: |
+            loop-stage/board.txt
+            loop-stage/provenance
+            loop-stage/manifest
+            loop-stage/physical-check.txt
+            loop-stage/rv64-results.json
+            loop-stage/*-rv64*.stderr
+          if-no-files-found: warn
+          retention-days: 15
