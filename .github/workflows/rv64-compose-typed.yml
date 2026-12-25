@@ -1,0 +1,60 @@
+name: RV64 prerequisite - compile independent composed call roots and reference oracles
+on:
+  push:
+    branches: [rv64-compose-typed-20261226]
+    paths: ['rv64-compose-typed/**','.github/workflows/rv64-compose-typed.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  producer:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SmitVadodariya/rattle
+          path: pinned
+          ref: 9956ed0e130650c6f55972c27ff627444f58354b
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare typed source reader at a verified compiler seam
+        run: |
+          set -eu
+          python3 rv64-compose-typed/prepare.py pinned "$RUNNER_TEMP/rv64-p4"
+          bash -n "$RUNNER_TEMP/rv64-p4/compile.sh"
+      - name: Fetch the exact public Stage 5 compiler and object capsules
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          get(){ gh api "repos/SmitVadodariya/rattle/actions/artifacts/$1/zip" >"$RUNNER_TEMP/$2"; }
+          get 17356074679 stage5-accepted.zip
+          get 17355488934 stage5-core.zip
+          get 17356094017 stage5-bodies.zip
+          get 17357985120 n2-core.zip
+          echo '9fdef5e7fbdb421b172be8139c729d2331f3fcb1b934bed159377c2e65b2f907  pinned/universal/tools/stage-five-wasm-shards.tsv' | sha256sum -c -
+          while IFS=$'\t' read -r shard id bytes sum; do
+            [[ "$shard" =~ ^([1-9]|1[0-9]|20)$ && "$id" =~ ^[0-9]+$ ]]
+            get "$id" "wasm-shard-$shard.zip"
+          done < pinned/universal/tools/stage-five-wasm-shards.tsv
+      - name: Verify and install existing process isolation
+        shell: bash
+        run: command -v bwrap || { sudo apt-get update -q && sudo apt-get install -y --no-install-recommends bubblewrap; }
+      - name: Compile the x64-hosted exporter and emit fresh RV64 packets from packed typed MIR
+        run: |
+          export RV64_P4="$RUNNER_TEMP/rv64-p4"
+          cd pinned
+          timeout --kill-after=20s 45m bash "$RV64_P4/compile.sh"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: rv64-typed-compose-candidate
+          path: ${{ runner.temp }}/rv64-width-runtime/
+          if-no-files-found: error
+          retention-days: 15
