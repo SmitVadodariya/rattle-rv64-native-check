@@ -188,6 +188,25 @@ fn trace(st: Body<'_>,depth:u32,count:&mut u32) -> Result<(),String> {
         if *count>1400 {return Err(String::from("diagnostic statement cap"));}
         match s {
             Statement::Block(body) => trace(body,depth+1,count)?,
+            Statement::Loop(body) => {
+                println!("loop-depth={depth}");
+                trace(body,depth+1,count)?;
+            },
+            Statement::WithStorage(local,ty,body) => {
+                println!("storage-depth={depth} dst={local} typed={ty:?}");
+                trace(body,depth+1,count)?;
+            },
+            Statement::WithWitness(_,_,_,_,body) => {
+                println!("witness-depth={depth}");
+                trace(body,depth+1,count)?;
+            },
+            Statement::Switch(value,arms,otherwise) => {
+                println!("switch-depth={depth} operand={value:?}");
+                for arm in arms {
+                    trace(arm.body,depth+1,count)?;
+                }
+                trace(otherwise,depth+1,count)?;
+            },
             Statement::Cond(value,a,b) => {
                 println!("cond-depth={depth} operand={value:?}");
                 trace(a,depth+1,count)?;
@@ -198,7 +217,9 @@ fn trace(st: Body<'_>,depth:u32,count:&mut u32) -> Result<(),String> {
                 let n=a.len();
                 println!("call-depth={depth} dst={dst} typed={f:?} argc={n}");
             },
-            _=>(),
+            // Every non-container is still witnessed as a typed leaf; do not
+            // silently omit an unfamiliar instruction from the diagnostic.
+            other=>println!("leaf-depth={depth} typed={other:?}"),
         }
     }
     Ok(())
@@ -237,6 +258,7 @@ fn resolve(args: &[String]) -> Result<(),String> {
         println!("resolved-function id={id} name={nm} parameters={ps:?} result={result:?}");
         let mut count=0;
         trace(f.body,0,&mut count)?;
+        println!("resolved-end id={id} statements={count}");
     }
     Ok(())
 }

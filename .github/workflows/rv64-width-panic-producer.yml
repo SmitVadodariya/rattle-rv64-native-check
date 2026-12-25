@@ -1,7 +1,7 @@
 name: Independently compile real panic and relocated-source controls
 on:
   push:
-    branches: [rv64-width-panic]
+    branches: [rv64-width-panic-recovery-20261225]
     paths:
       - '.github/workflows/rv64-width-panic-producer.yml'
       - 'rv64-width-panic/export-width.rt'
@@ -15,7 +15,7 @@ jobs:
   producer:
     if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -56,7 +56,7 @@ jobs:
         run: |
           export RV64_P4="$RUNNER_TEMP/rv64-p4"
           cd pinned
-          timeout --kill-after=20s 30m bash "$RV64_P4/compile.sh"
+          timeout --kill-after=20s 45m bash "$RV64_P4/compile.sh"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:

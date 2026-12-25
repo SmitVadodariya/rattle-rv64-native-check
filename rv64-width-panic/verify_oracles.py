@@ -3,7 +3,8 @@ from hashlib import sha1
 from pathlib import Path
 import re
 
-SOURCE='65f756a7a2f61ed7039a9a36bf72933c8627fbb6'
+SOURCE_LINK='65f756a7a2f61ed7039a9a36bf72933c8627fbb6'
+SOURCE='4c5c4849e094c6573e332a835148e3e792be1155'
 PROCESS='6b08037595bd79171e964fc7713762e01489333a'
 TYPED={
  '4175302284485605729':'core::panicking::failed_operator_at',
@@ -27,6 +28,8 @@ def pinned(path,want):
     return b.decode('utf-8')
 
 def literals(root):
+    link=pinned(root/'panicking-link.rt',SOURCE_LINK)
+    check(link=='../../third_party/rust/core/src/panicking.rt','unexpected pinned link target')
     source=pinned(root/'panicking.rt',SOURCE)
     process=pinned(root/'process.rt',PROCESS)
     check('pub const fn abort() -> !' in process and 'intrinsics::abort()' in process,'process abort seam')
@@ -61,6 +64,12 @@ def valid_typed_panic_core(root):
     rows=re.findall(r'^resolved-function id=(\d+) name=(\S+) parameters=',text,re.M)
     check(len(rows)==len(TYPED) and dict(rows)==TYPED,'unexpected authentic typed core inventory')
     check(len(re.findall(r'^call-depth=',text,re.M))>=10,'partial typed body readback')
+    ends=re.findall(r'^resolved-end id=(\d+) statements=(\d+)$',text,re.M)
+    check(len(ends)==len(TYPED) and {i for i,n in ends}==set(TYPED)
+          and all(0<int(n)<=1400 for i,n in ends),'incomplete typed function-body receipts')
+    # The old visitor silently missed nested statement containers; require
+    # positive evidence that the new walk actually entered them.
+    check(bool(re.search(r'^(?:storage|loop|switch|witness)-depth=',text,re.M)),'no nested body visited')
     check(re.fullmatch(r'[0-9a-f]{64}  packed-official-core\.mir\n',(root/'core-mir.sha256').read_text()),'missing packed typed core pin')
     literals(root)
 

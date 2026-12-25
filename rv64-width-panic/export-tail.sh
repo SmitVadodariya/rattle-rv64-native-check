@@ -92,5 +92,7 @@ phase=inspect-pinned-official-typed-panic-closure
 $RUN_UNDER "$stage/wasmreader" resolve-v4 "$stage/core.mir" core >"$receipt/core-panic-typed.txt" 2>"$receipt/core-panic-typed.stderr"
 test ! -s "$receipt/core-panic-typed.stderr"
 test "$(grep -c '^resolved-function' "$receipt/core-panic-typed.txt")" = 10
+test "$(grep -c '^resolved-end' "$receipt/core-panic-typed.txt")" = 10
+test "$(grep -c '^call-depth=' "$receipt/core-panic-typed.txt")" -ge 10
 sha256sum "$stage/core.mir" | awk '{ print $1 "  packed-official-core.mir" }' >"$receipt/core-mir.sha256"
 phase=complete
