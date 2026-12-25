@@ -1,14 +1,14 @@
 name: RV64 report and SIGILL from a genuine checked-add overflow
 on:
   push:
-    branches: [rv64-width-panic]
+    branches: [rv64-width-panic-recovery-20261225]
     paths: ['.github/workflows/rv64-width-panic.yml','rv64-width-panic/specialize.py','rv64-width-panic/run.py','rv64-width-panic/linux-entry.S','rv64-width-panic/verify_oracles.py','rv64-width-panic/lower_core.py','rv64-width-panic/materialize.py']
 permissions: {}
 jobs:
   cross:
     if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
@@ -23,10 +23,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir stage
-          gh api repos/SmitVadodariya/rattle-rv64-native-check/actions/artifacts/17434405495/zip >"$RUNNER_TEMP/panic-typed.zip"
+          gh api repos/SmitVadodariya/rattle-rv64-native-check/actions/artifacts/17859622500/zip >"$RUNNER_TEMP/panic-typed.zip"
           python3 rv64-width-panic/materialize.py "$RUNNER_TEMP/panic-typed.zip" stage
           curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 \
-            https://raw.githubusercontent.com/anthropics/rattle/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/library/core/src/panicking.rt -o stage/panicking.rt
+            https://raw.githubusercontent.com/anthropics/rattle/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/library/core/src/panicking.rt -o stage/panicking-link.rt
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 \
+            https://raw.githubusercontent.com/anthropics/rattle/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/library/third_party/rust/core/src/panicking.rt -o stage/panicking.rt
           curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --retry 2 --max-time 45 \
             https://raw.githubusercontent.com/anthropics/rattle/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/library/core/src/process.rt -o stage/process.rt
           python3 rv64-width-panic/specialize.py stage stage
@@ -100,7 +102,7 @@ jobs:
           cat stage/qemu.json
           cmp stage/checks/x64/overflow.stderr stage/checks/qemu/overflow.stderr
           cmp stage/checks/x64/relocated.stderr stage/checks/qemu/relocated.stderr
-          printf 'Typed_input=17434405495\nBuild=%s\n' "$GITHUB_SHA" > stage/provenance.txt
+          printf 'Typed_input=17859622500\nBuild=%s\n' "$GITHUB_SHA" > stage/provenance.txt
           find stage -type f -printf '%P\n' | LC_ALL=C sort | (cd stage; xargs -d '\n' sha256sum) > input.sha256
           mv input.sha256 stage/
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -113,7 +115,7 @@ jobs:
   physical:
     needs: cross
     runs-on: ubuntu-24.04-riscv
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
