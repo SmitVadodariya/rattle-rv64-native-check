@@ -1,0 +1,59 @@
+name: Diagnose actual sealed RV64 panic ELF syscall trace
+on:
+  push:
+    branches: [rv64-width-panic-recovery-20261225]
+    paths: ['.github/workflows/rv64-width-panic-qemu-diag.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  trace:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Retrieve exact failed ELF archive and safely extract only the panic controls
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh api repos/SmitVadodariya/rattle-rv64-native-check/actions/artifacts/17860512103/zip >"$RUNNER_TEMP/gp-result.zip"
+          echo "ed0ae6b568d7f58ae83f7d2793057efc08253f6eccff43326317a1223d9ef3ae  $RUNNER_TEMP/gp-result.zip" | sha256sum -c -
+          python3 - "$RUNNER_TEMP/gp-result.zip" <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import sys,hashlib
+          out=Path('evidence')
+          with ZipFile(sys.argv[1]) as z:
+            for name in ('overflow.elf','relocated.elf','observe-overflow.elf','observe-relocated.elf'):
+              assert z.namelist().count(name)==1 and 0<z.getinfo(name).file_size<1000000
+              data=z.read(name); assert data[:4]==b'\x7fELF'
+              (out/name).write_bytes(data)
+              print(name,hashlib.sha256(data).hexdigest())
+          PY
+          chmod 0500 evidence/*.elf
+      - name: Trace actual emulator system calls and termination (diagnostic only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends qemu-user-static
+          qemu-riscv64-static --version | tee evidence/qemu-version.txt
+          ulimit -c 0
+          for v in overflow relocated observe-overflow observe-relocated; do
+            rc=0
+            timeout --kill-after=5s 30s qemu-riscv64-static -strace "evidence/$v.elf" >"evidence/$v.stdout" 2>"evidence/$v.strace" || rc=$?
+            printf '%s\t%s\n' "$v" "$rc" | tee -a evidence/observed.tsv
+            test -s "evidence/$v.strace"
+            cat "evidence/$v.strace"
+          done
+          printf 'Diagnostic only: exact ELF traced; no hardware or report acceptance claim.\n' > evidence/README.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rv64-exact-panic-qemu-strace
+          path: evidence/
+          retention-days: 15
+          if-no-files-found: error
