@@ -1,0 +1,124 @@
+name: Genuine K48 acyclic mixed signed and unsigned call graph on physical RV64
+on:
+  push:
+    branches: [rv64-k48-graph-20261226]
+    paths: ['rv64-k48-graph/**','.github/workflows/rv64-k48-graph.yml']
+permissions: {}
+jobs:
+  cross:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch original K48 typed source-only compiler and native receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir graph-stage
+          url='https://raw.githubusercontent.com/SmitVadodariya/rattle/68fa88c0b71e39d93aa980f5efc65d42b77f56e1/universal/research/k48/evidence/native.zip'
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 60 "$url" -o graph-stage/original-k48.zip
+          echo '4be63b7ad68b80e471ed0f98c7841281967f9b98e0b586e77db86eafa30e10c2  graph-stage/original-k48.zip' | sha256sum -c -
+      - name: Compile genuine acyclic signed and unsigned helpers and root
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+          python3 rv64-k48-graph/build.py graph-stage/original-k48.zip graph-stage cc host | tee graph-stage/host-build.txt
+          python3 rv64-k48-graph/validate.py "$PWD/graph-stage" host | tee graph-stage/host-check.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu
+          python3 rv64-k48-graph/build.py graph-stage/original-k48.zip graph-stage riscv64-linux-gnu-gcc rv64 | tee graph-stage/rv64-build.txt
+          for k in exact wrong_route wrong_tail cast_fault leaf_overflow bridge_overflow; do
+            for variant in "$k-rv64" "$k-rv64-observe"; do
+              file=graph-stage/$variant.elf
+              readelf -h -l -A "$file" > "$file.info"
+              grep -F 'double-float ABI' "$file.info"
+              if grep -E 'INTERP|Requesting program interpreter' "$file.info"; then exit 1; fi
+              riscv64-linux-gnu-objdump -d --disassemble=rattle_lowered_main "$file" > "$file.main"
+              bridge_calls="$(grep -Fc '<original_adjust>' "$file.main")"
+              direct_leaf_calls="$(grep -Fc '<original_mix>' "$file.main" || true)"
+              case "$k" in
+                exact|wrong_route|wrong_tail)
+                  [[ "$bridge_calls" == 3 || "$bridge_calls" == 4 ]]
+                  [[ "$direct_leaf_calls" == 1 ]];;
+                *) [[ "$bridge_calls" == 1 && "$direct_leaf_calls" == 0 ]];;
+              esac
+              printf '%s %s %s\n' "$variant" "$bridge_calls" "$direct_leaf_calls" | tee -a graph-stage/machine-call-sites.txt
+              riscv64-linux-gnu-objdump -d --disassemble=original_adjust "$file" > "$file.bridge"
+              [[ "$(grep -Fc '<original_mix>' "$file.bridge")" == 1 ]]
+              riscv64-linux-gnu-objdump -d --disassemble=original_mix "$file" > "$file.helper"
+              ! grep -F "<original_adjust>" "$file.helper"
+              riscv64-linux-gnu-objdump -d --disassemble=_start "$file" > "$file.entry"
+              grep -F '<rattle_lowered_main>' "$file.entry"
+            done
+          done
+          mkdir graph-stage/src
+          cp -r rv64-k48-graph graph-stage/src/
+          mkdir graph-stage/src/k19-entry graph-stage/src/rv64-width-panic
+          cp k19-entry/memory.c graph-stage/src/k19-entry/
+          cp rv64-width-panic/linux-entry.S graph-stage/src/rv64-width-panic/
+          printf 'candidate=%s\noriginal=68fa88c0b71e39d93aa980f5efc65d42b77f56e1\n' "$GITHUB_SHA" > graph-stage/provenance
+          (cd graph-stage && find . -type f | LC_ALL=C sort | xargs sha256sum) > "$RUNNER_TEMP/manifest"
+          cp "$RUNNER_TEMP/manifest" graph-stage/manifest
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: k48-graph-cross
+          path: graph-stage/
+          if-no-files-found: error
+          retention-days: 15
+  physical:
+    needs: cross
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: k48-graph-cross
+          path: graph-stage
+      - name: Execute physical acyclic graph and actual raw nested edges/fault boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+          cd graph-stage
+          sha256sum -c manifest
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          { uname -sm; uname -r; grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u; for key in model compatible; do p="/sys/firmware/devicetree/base/$key"; [[ ! -r "$p" ]] || tr '\000' '\n' <"$p"; done; } > board.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' board.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' board.txt
+          chmod 0500 *-rv64*.elf
+          python3 src/rv64-k48-graph/validate.py "$PWD" rv64 | tee physical-check.txt
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          a,b=[json.loads(Path(k+'-results.json').read_bytes()) for k in ('host','rv64')]
+          assert set(a)==set(b)=={'exact','wrong_route','wrong_tail','cast_fault','leaf_overflow','bridge_overflow'}
+          for k in b:
+              assert all(a[k][x]==b[k][x] for x in ('counters','official_interpreter','original_native_x64_exit','evidence_boundary'))
+              if k in ('cast_fault','leaf_overflow','bridge_overflow'):assert b[k]['original_native_x64_exit']==43 and all(r['rc']==-4 for r in b[k]['results'])
+              for x,y in zip(a[k]['results'],b[k]['results'],strict=True):
+                  assert all(x[q]==y[q] for q in ('observed','argv','rc','stdout','stderr_sha256','stderr_length'))
+                  assert Path(x['stderr_file']).read_bytes()==Path(y['stderr_file']).read_bytes()
+                  name=k+'-rv64'+('-observe' if y['observed'] else '')+'.elf'
+                  assert y['machine']==243 and y['sha256']==hashlib.sha256(Path(name).read_bytes()).hexdigest()
+          print('12 physical root images, actual acyclic edge order; valid 51/4/5 and 3 checked interpreter fault boundaries, native x64 unproved43 mismatch retained.')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: k48-graph-physical
+          path: |
+            graph-stage/board.txt
+            graph-stage/provenance
+            graph-stage/manifest
+            graph-stage/physical-check.txt
+            graph-stage/rv64-results.json
+            graph-stage/*-rv64*.stderr
+          if-no-files-found: warn
+          retention-days: 15
