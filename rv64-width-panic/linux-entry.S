@@ -7,6 +7,13 @@
 .globl _start
 .type _start,@function
 _start:
+    /* This static ELF has no CRT. GNU ld may introduce gp-relative
+     * accesses even with -msmall-data-limit=0; establish the psABI gp
+     * before any C code. norelax prevents a self-referential relaxation. */
+    .option push
+    .option norelax
+    lla gp,__global_pointer$
+    .option pop
     li a0,13
     lla a1,.Lignore_pipe
     li a2,0

@@ -81,6 +81,10 @@ jobs:
               readelf -h -l -A "$bin" >"$bin.info"
               grep -Eq 'Flags:.*double-float ABI' "$bin.info"
               riscv64-linux-gnu-objdump -dz "$bin" >"$bin.disasm"
+              riscv64-linux-gnu-objdump -dz --disassemble=_start "$bin" >"$bin.entry"
+              grep -Eq 'auipc[[:space:]]+gp,' "$bin.entry"
+              grep -Eq 'addi[[:space:]]+gp,gp,' "$bin.entry"
+              grep -F '__global_pointer$' "$bin.entry"
               for symbol in rv64_stream_start original_leaf; do
                 grep -Eq "jal.*<$symbol>" "$bin.disasm"
               done
