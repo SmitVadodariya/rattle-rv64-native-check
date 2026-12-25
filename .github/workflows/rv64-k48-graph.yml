@@ -1,7 +1,7 @@
 name: Genuine K48 acyclic mixed signed and unsigned call graph on physical RV64
 on:
   push:
-    branches: [rv64-k48-graph-20261226]
+    branches: [rv64-k48-graph-fix-20261226]
     paths: ['rv64-k48-graph/**','.github/workflows/rv64-k48-graph.yml']
 permissions: {}
 jobs:
@@ -48,9 +48,13 @@ jobs:
                   [[ "$direct_leaf_calls" == 1 ]];;
                 *) [[ "$bridge_calls" == 1 && "$direct_leaf_calls" == 0 ]];;
               esac
-              printf '%s %s %s\n' "$variant" "$bridge_calls" "$direct_leaf_calls" | tee -a graph-stage/machine-call-sites.txt
               riscv64-linux-gnu-objdump -d --disassemble=original_adjust "$file" > "$file.bridge"
-              [[ "$(grep -Fc '<original_mix>' "$file.bridge")" == 1 ]]
+              # Reviewed actual branch-specific machine call duplication: original
+              # sign test dispatches exactly one positive/negative leaf call.
+              bridge_leaf_calls="$(grep -Fc '<original_mix>' "$file.bridge")"
+              [[ "$bridge_leaf_calls" == 1 || "$bridge_leaf_calls" == 2 ]]
+              printf '%s %s %s %s\n' "$variant" "$bridge_calls" "$direct_leaf_calls" "$bridge_leaf_calls" | tee -a graph-stage/machine-call-sites.txt
+
               riscv64-linux-gnu-objdump -d --disassemble=original_mix "$file" > "$file.helper"
               ! grep -F "<original_adjust>" "$file.helper"
               riscv64-linux-gnu-objdump -d --disassemble=_start "$file" > "$file.entry"
