@@ -1,0 +1,102 @@
+name: Checked unsigned subtraction on a physical RISC-V board
+on:
+  push:
+    branches: [rv64-sub-run-20261226]
+    paths: ['rv64-sub-run/**','.github/workflows/rv64-sub-run.yml']
+permissions: {}
+jobs:
+  cross:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch exact bundled compiler outputs and original core receipts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir sub-stage
+          gh api repos/SmitVadodariya/rattle-rv64-native-check/actions/artifacts/17867305674/zip > sub-stage/typed.zip
+          echo 'e4e753d8dd04bda01d889d4ba121963ce84dd4fb6b1e53bd74c5219b2acc255a  sub-stage/typed.zip' | sha256sum -c -
+          url='https://raw.githubusercontent.com/SmitVadodariya/rattle/c8a6b7340ef854a721232bb3003eef0075fad9dc/universal/evidence/rv64-native-panic-20261225/cross-exact.zip'
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 60 "$url" -o "$RUNNER_TEMP/core.zip"
+      - name: Build two standalone ELF pairs and exercise distinct runtime input pairs
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+          python3 rv64-sub-run/build.py sub-stage/typed.zip "$RUNNER_TEMP/core.zip" sub-stage cc host | tee sub-stage/host-build.txt
+          python3 rv64-sub-run/validate.py "$PWD/sub-stage" host | tee sub-stage/host-results.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu
+          python3 rv64-sub-run/build.py sub-stage/typed.zip "$RUNNER_TEMP/core.zip" sub-stage riscv64-linux-gnu-gcc rv64 | tee sub-stage/rv64-build.txt
+          for k in ok under; do
+            readelf -h -A sub-stage/$k-rv64.elf > sub-stage/$k-rv64-header.txt
+            grep -F 'double-float ABI' sub-stage/$k-rv64-header.txt
+            riscv64-linux-gnu-objdump -d --disassemble=typed_subtract sub-stage/$k-rv64.elf > sub-stage/$k-rv64-disassembly.txt
+            grep -F '<rattle_failed_operator_at>' sub-stage/$k-rv64-disassembly.txt
+          done
+          mkdir sub-stage/src
+          cp -r rv64-sub-run sub-stage/src/
+          mkdir sub-stage/src/rv64-width-panic
+          cp rv64-width-panic/{linux-entry.S,lower_core.py,verify_oracles.py} sub-stage/src/rv64-width-panic/
+          printf 'candidate=%s\nproducer=43b6901b21150fdb189d5d5a8eaf9ff571a99179\n' "$GITHUB_SHA" > sub-stage/provenance
+          (cd sub-stage && find . -type f | LC_ALL=C sort | xargs sha256sum) > "$RUNNER_TEMP/manifest"
+          cp "$RUNNER_TEMP/manifest" sub-stage/manifest
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: sub-cross
+          path: sub-stage/
+          if-no-files-found: warn
+          retention-days: 15
+  physical:
+    needs: cross
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sub-cross
+          path: sub-stage
+      - name: Capture board identity and compare byte and signal evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+          cd sub-stage
+          sha256sum -c manifest
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          { uname -sm; uname -r; grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u; for key in model compatible; do p="/sys/firmware/devicetree/base/$key"; [[ ! -r "$p" ]] || tr '\000' '\n' <"$p"; done; } > board.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' board.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' board.txt
+          chmod 0500 ok-rv64.elf under-rv64.elf
+          python3 src/rv64-sub-run/validate.py "$PWD" rv64 | tee physical-results.txt
+          python3 - <<'PY'
+          import json,hashlib,pathlib
+          data=[json.loads(pathlib.Path('sub-'+k+'.json').read_bytes()) for k in ('host','rv64')]
+          for k in ('ok','under'):
+              host,target=[d[k] for d in data]
+              assert host['cases']==target['cases'] and len(target['cases'])==147
+              assert target['machine']==243 and target['sha256']==hashlib.sha256(pathlib.Path(k+'-rv64.elf').read_bytes()).hexdigest()
+              print(k,'physical: exact 147/147 across all observable outputs and SIGILL.')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: sub-physical
+          path: |
+            sub-stage/board.txt
+            sub-stage/provenance
+            sub-stage/manifest
+            sub-stage/physical-results.txt
+            sub-stage/sub-rv64.json
+          if-no-files-found: warn
+          retention-days: 15
