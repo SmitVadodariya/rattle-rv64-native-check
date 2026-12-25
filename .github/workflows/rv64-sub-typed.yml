@@ -1,4 +1,4 @@
-name: RV64 prerequisite: compile original checked subtraction and independent reference oracles
+name: RV64 prerequisite - compile original checked subtraction and independent reference oracles
 on:
   push:
     branches: [rv64-sub-typed-20261226]
