@@ -2,7 +2,7 @@ name: RV64 report and SIGILL from a genuine checked-add overflow
 on:
   push:
     branches: [rv64-width-panic-recovery-20261225]
-    paths: ['.github/workflows/rv64-width-panic.yml','rv64-width-panic/specialize.py','rv64-width-panic/run.py','rv64-width-panic/linux-entry.S','rv64-width-panic/verify_oracles.py','rv64-width-panic/lower_core.py','rv64-width-panic/materialize.py']
+    paths: ['.github/workflows/rv64-width-panic.yml','rv64-width-panic/specialize.py','rv64-width-panic/run.py','rv64-width-panic/linux-entry.S','rv64-width-panic/verify_oracles.py','rv64-width-panic/lower_core.py','rv64-width-panic/materialize.py','rv64-width-panic/test_run.py']
 permissions: {}
 jobs:
   cross:
@@ -63,6 +63,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 rv64-width-panic/test_run.py
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu qemu-user-static
           ulimit -c 0
@@ -104,8 +105,9 @@ jobs:
           cp rv64-width-panic/run.py stage/
           python3 stage/run.py stage qemu --qemu "$(command -v qemu-riscv64-static)"
           cat stage/qemu.json
-          cmp stage/checks/x64/overflow.stderr stage/checks/qemu/overflow.stderr
-          cmp stage/checks/x64/relocated.stderr stage/checks/qemu/relocated.stderr
+          # QEMU may lack pwritev2. run.py permits only an exact, recorded
+          # syscall-287 unsupported trace after the real SIGILL.
+          # Physical stderr still has to match the real x86-64 report.
           printf 'Typed_input=17859622500\nBuild=%s\n' "$GITHUB_SHA" > stage/provenance.txt
           find stage -type f -printf '%P\n' | LC_ALL=C sort | (cd stage; xargs -d '\n' sha256sum) > input.sha256
           mv input.sha256 stage/
@@ -151,10 +153,26 @@ jobs:
           import json
           def get(s): return json.loads(Path(s+'.json').read_text())
           q,n,x=get('qemu'),get('native'),get('x64')
-          assert q==n
-          for k in ('overflow','relocated'):
-              a=Path('checks/native',k+'.stderr').read_bytes()
-              assert a==Path('checks/x64',k+'.stderr').read_bytes()
+          normal=('original','mutant')
+          panic=('overflow','relocated')
+          labels={p+k for p in ('','observe-') for k in normal+panic}
+          assert set(q)==set(n)==labels
+          for p in ('','observe-'):
+              for k in normal+panic:
+                  label=p+k
+                  a,b=q[label],n[label]
+                  assert b['report_status']=='exact-oracle', label
+                  for field in ('returncode','signal','stdout_bytes','elf_sha256'):
+                      assert a[field]==b[field],(label,field)
+                  observed=Path('checks/native',label+'.stderr').read_bytes()
+                  expected=Path('checks/x64',k+'.stderr').read_bytes()
+                  assert observed==expected,label
+                  if a['report_status']=='exact-oracle':
+                      assert a==b,label
+                  else:
+                      assert k in panic and a['report_status']=='emulator-unsupported-pwritev2',label
+                      assert a['stderr_bytes']==0 and len(expected)>0,label
+                      assert Path('checks/qemu',label+'.strace').is_file(),label
           PY
           printf 'direct_exec=true same_elf=true original_normal_path=true checked_add_panic=true\n' | tee result.txt
           cat native.json | tee -a result.txt
