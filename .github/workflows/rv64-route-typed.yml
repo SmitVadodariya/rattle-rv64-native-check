@@ -1,7 +1,7 @@
 name: RV64 prerequisite - compile original mixed-width nested control roots and reference oracles
 on:
   push:
-    branches: [rv64-route-typed-20261226]
+    branches: [rv64-route-typed-fix-20261226]
     paths: ['rv64-route-typed/**','.github/workflows/rv64-route-typed.yml']
 permissions:
   actions: read
