@@ -1,0 +1,121 @@
+name: Original source call composition on a physical RISC-V board
+on:
+  push:
+    branches: [rv64-compose-run-20261226]
+    paths: ['rv64-compose-run/**','.github/workflows/rv64-compose-run.yml']
+permissions: {}
+jobs:
+  cross:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch immutable original MIR and earlier runtime linkage receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir composition-stage
+          gh api repos/SmitVadodariya/rattle-rv64-native-check/actions/artifacts/17868527396/zip > composition-stage/original-producer.zip
+          echo '51704ff39138aea6e3b5b511044e7c2363641facb8afc36ce7b75eac297d8135  composition-stage/original-producer.zip' | sha256sum -c -
+          url='https://raw.githubusercontent.com/SmitVadodariya/rattle/c8a6b7340ef854a721232bb3003eef0075fad9dc/universal/evidence/rv64-native-panic-20261225/cross-exact.zip'
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 60 "$url" -o "$RUNNER_TEMP/core.zip"
+      - name: Translate all three source functions and verify actual root execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+          python3 rv64-compose-run/build.py composition-stage/original-producer.zip "$RUNNER_TEMP/core.zip" composition-stage cc host | tee composition-stage/host-build.txt
+          python3 rv64-compose-run/validate.py "$PWD/composition-stage" host | tee composition-stage/host-check.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu
+          python3 rv64-compose-run/build.py composition-stage/original-producer.zip "$RUNNER_TEMP/core.zip" composition-stage riscv64-linux-gnu-gcc rv64 | tee composition-stage/rv64-build.txt
+          for k in normal edge first second; do
+            for variant in "$k-rv64" "$k-rv64-observe"; do
+              file=composition-stage/$variant.elf
+              readelf -h -l -A "$file" > "$file.info"
+              grep -F 'double-float ABI' "$file.info"
+              if grep -E 'INTERP|Requesting program interpreter' "$file.info"; then exit 1; fi
+              riscv64-linux-gnu-objdump -d --disassemble=original_compose "$file" > "$file.compose"
+              [[ "$(grep -Fc '<original_difference>' "$file.compose")" == 2 ]]
+              riscv64-linux-gnu-objdump -d --disassemble=rattle_lowered_main "$file" > "$file.main"
+              for symbol in original_compose rv64_stream_start rv64_stream_leave; do
+                grep -F "<$symbol>" "$file.main"
+              done
+              riscv64-linux-gnu-objdump -d --disassemble=original_difference "$file" > "$file.difference"
+              grep -F '<rattle_failed_operator_at>' "$file.difference"
+              riscv64-linux-gnu-objdump -d --disassemble=_start "$file" > "$file.entry"
+              grep -F '<rattle_lowered_main>' "$file.entry"
+            done
+          done
+          mkdir composition-stage/src
+          cp -r rv64-compose-run composition-stage/src/
+          for d in k19-entry rv64-width-panic rv64-width-runtime; do mkdir composition-stage/src/"$d"; done
+          cp k19-entry/memory.c composition-stage/src/k19-entry/
+          cp rv64-width-panic/{linux-entry.S,lower_core.py,verify_oracles.py} composition-stage/src/rv64-width-panic/
+          cp rv64-width-runtime/write.S composition-stage/src/rv64-width-runtime/
+          printf 'candidate=%s\nproducer=1f1f4c704a6f0c4cf4294ad2a766021d30772f49\n' "$GITHUB_SHA" > composition-stage/provenance
+          (cd composition-stage && find . -type f | LC_ALL=C sort | xargs sha256sum) > "$RUNNER_TEMP/manifest"
+          cp "$RUNNER_TEMP/manifest" composition-stage/manifest
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: compose-cross
+          path: composition-stage/
+          if-no-files-found: warn
+          retention-days: 15
+  physical:
+    needs: cross
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: compose-cross
+          path: composition-stage
+      - name: Run sealed root programs and distinguish which nested call failed
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+          cd composition-stage
+          sha256sum -c manifest
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          { uname -sm; uname -r; grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u; for key in model compatible; do p="/sys/firmware/devicetree/base/$key"; [[ ! -r "$p" ]] || tr '\000' '\n' <"$p"; done; } > board.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' board.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' board.txt
+          chmod 0500 *-rv64*.elf
+          python3 src/rv64-compose-run/validate.py "$PWD" rv64 | tee physical-check.txt
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          a,b=[json.loads(Path(k+'-results.json').read_bytes()) for k in ('host','rv64')]
+          assert set(a)==set(b)=={'normal','edge','first','second'}
+          for k in b:
+              assert a[k]['source_arguments']==b[k]['source_arguments']
+              assert a[k]['first_failing_call']==b[k]['first_failing_call']
+              for x,y in zip(a[k]['results'],b[k]['results'],strict=True):
+                  assert all(x[j]==y[j] for j in ('observed','argv','rc','stdout','stderr'))
+                  name=k+'-rv64'+('-observe' if y['observed'] else '')+'.elf'
+                  assert y['machine']==243 and y['sha256']==hashlib.sha256(Path(name).read_bytes()).hexdigest()
+          print('8 physical freestanding root images and traces match host/independent reference.')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: compose-physical
+          path: |
+            composition-stage/board.txt
+            composition-stage/provenance
+            composition-stage/manifest
+            composition-stage/physical-check.txt
+            composition-stage/rv64-results.json
+          if-no-files-found: warn
+          retention-days: 15
