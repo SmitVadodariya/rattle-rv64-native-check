@@ -1,0 +1,123 @@
+name: Genuine K50 bounded typed recursion on physical RV64
+on:
+  push:
+    branches: [rv64-k50-recursion-20261226]
+    paths: ['rv64-k50-recursion/**','.github/workflows/rv64-k50-recursion.yml']
+permissions: {}
+jobs:
+  cross:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch original K50 typed source-only compiler and native receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir recursion-stage
+          url='https://raw.githubusercontent.com/SmitVadodariya/rattle/90cbeca1a334482e697981acd9355ad595e77cf0/universal/research/k50/evidence/native.zip'
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 60 "$url" -o recursion-stage/original-k50.zip
+          echo '7d4b2154b8933a50c607b5be162cf546f2e97753178c9262b1bfc843102a6fca  recursion-stage/original-k50.zip' | sha256sum -c -
+      - name: Compile original bounded self-call and genuine typed root
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+          python3 rv64-k50-recursion/build.py recursion-stage/original-k50.zip recursion-stage cc host | tee recursion-stage/host-build.txt
+          python3 rv64-k50-recursion/validate.py "$PWD/recursion-stage" host | tee recursion-stage/host-check.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu
+          python3 rv64-k50-recursion/build.py recursion-stage/original-k50.zip recursion-stage riscv64-linux-gnu-gcc rv64 | tee recursion-stage/rv64-build.txt
+          for k in exact wrong_first wrong_tail overflow_max overflow_inner; do
+            for variant in "$k-rv64" "$k-rv64-observe"; do
+              file=recursion-stage/$variant.elf
+              readelf -h -l -A "$file" > "$file.info"
+              grep -F 'double-float ABI' "$file.info"
+              if grep -E 'INTERP|Requesting program interpreter' "$file.info"; then exit 1; fi
+              riscv64-linux-gnu-objdump -d --disassemble=rattle_lowered_main "$file" > "$file.main"
+              root_calls="$(grep -Fc '<original_sum>' "$file.main")"
+              case "$k" in
+                exact|wrong_first|wrong_tail)
+                  # Five genuine root callsites, up to one cloned loop body
+                  # may create three additional machine call instructions.
+                  [[ "$root_calls" -ge 5 && "$root_calls" -le 8 ]];;
+                *) [[ "$root_calls" == 1 ]];;
+              esac
+              riscv64-linux-gnu-objdump -d --disassemble=original_sum "$file" > "$file.helper"
+              self_calls="$(grep -Ec 'jal(r)?[[:space:]]+.*<original_sum>' "$file.helper")"
+              [[ "$self_calls" == 1 ]]
+              printf '%s %s %s\n' "$variant" "$root_calls" "$self_calls" | tee -a recursion-stage/machine-call-sites.txt
+              riscv64-linux-gnu-objdump -d --disassemble=_start "$file" > "$file.entry"
+              grep -F '<rattle_lowered_main>' "$file.entry"
+            done
+          done
+          mkdir recursion-stage/src
+          cp -r rv64-k50-recursion recursion-stage/src/
+          mkdir recursion-stage/src/k19-entry recursion-stage/src/rv64-width-panic
+          cp k19-entry/memory.c recursion-stage/src/k19-entry/
+          cp rv64-width-panic/linux-entry.S recursion-stage/src/rv64-width-panic/
+          printf 'candidate=%s\noriginal=90cbeca1a334482e697981acd9355ad595e77cf0\n' "$GITHUB_SHA" > recursion-stage/provenance
+          (cd recursion-stage && find . -type f | LC_ALL=C sort | xargs sha256sum) > "$RUNNER_TEMP/manifest"
+          cp "$RUNNER_TEMP/manifest" recursion-stage/manifest
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: k50-recursion-cross
+          path: recursion-stage/
+          if-no-files-found: error
+          retention-days: 15
+  physical:
+    needs: cross
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: k50-recursion-cross
+          path: recursion-stage
+      - name: Execute physical genuine recursion with actual rank, depth and unwind traces
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+          cd recursion-stage
+          sha256sum -c manifest
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          { uname -sm; uname -r; grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u; for key in model compatible; do p="/sys/firmware/devicetree/base/$key"; [[ ! -r "$p" ]] || tr '\000' '\n' <"$p"; done; } > board.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' board.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' board.txt
+          chmod 0500 *-rv64*.elf
+          python3 src/rv64-k50-recursion/validate.py "$PWD" rv64 | tee physical-check.txt
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          a,b=[json.loads(Path(k+'-results.json').read_bytes()) for k in ('host','rv64')]
+          assert set(a)==set(b)=={'exact','wrong_first','wrong_tail','overflow_max','overflow_inner'}
+          for k in b:
+              assert all(a[k][x]==b[k][x] for x in ('counters','official_interpreter','original_native_x64_exit','evidence_boundary'))
+              if k in ('overflow_max','overflow_inner'):assert b[k]['original_native_x64_exit']==(41 if k=='overflow_max' else 43) and all(r['rc']==-4 for r in b[k]['results'])
+              for x,y in zip(a[k]['results'],b[k]['results'],strict=True):
+                  assert all(x[q]==y[q] for q in ('observed','argv','rc','stdout','stderr_sha256','stderr_length'))
+                  assert Path(x['stderr_file']).read_bytes()==Path(y['stderr_file']).read_bytes()
+                  name=k+'-rv64'+('-observe' if y['observed'] else '')+'.elf'
+                  assert y['machine']==243 and y['sha256']==hashlib.sha256(Path(name).read_bytes()).hexdigest()
+          print('10 physical recursive root images, valid61/4/8 and exact rank/frame/checked interpreter fault boundaries; original unproved native41/43 mismatch preserved.')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: k50-recursion-physical
+          path: |
+            recursion-stage/board.txt
+            recursion-stage/provenance
+            recursion-stage/manifest
+            recursion-stage/physical-check.txt
+            recursion-stage/rv64-results.json
+            recursion-stage/*-rv64*.stderr
+          if-no-files-found: warn
+          retention-days: 15
