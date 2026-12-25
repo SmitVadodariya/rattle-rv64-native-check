@@ -1,0 +1,91 @@
+name: RV64 input-independent checked arithmetic from authenticated typed MIR
+on:
+  push:
+    branches: [rv64-width-dynamic-20261226]
+    paths: ['rv64-width-dynamic/**','.github/workflows/rv64-width-dynamic.yml']
+permissions: {}
+jobs:
+  cross:
+    if: github.repository == 'SmitVadodariya/rattle-rv64-native-check' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build original typed program and check dynamic behavior on host
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+          mkdir -p evidence
+          url='https://raw.githubusercontent.com/SmitVadodariya/rattle/c8a6b7340ef854a721232bb3003eef0075fad9dc/universal/evidence/rv64-native-panic-20261225/cross-exact.zip'
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 60 "$url" -o "$RUNNER_TEMP/verified-input.zip"
+          python3 rv64-width-dynamic/build.py "$RUNNER_TEMP/verified-input.zip" evidence cc host
+          python3 rv64-width-dynamic/test.py evidence host | tee evidence/host-test.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross binutils-riscv64-linux-gnu
+          python3 rv64-width-dynamic/build.py "$RUNNER_TEMP/verified-input.zip" evidence riscv64-linux-gnu-gcc rv64
+          readelf -h -A evidence/dynamic-rv64.elf > evidence/rv64-header.txt
+          grep -E 'Machine:[[:space:]]+RISC-V' evidence/rv64-header.txt
+          grep -F 'double-float ABI' evidence/rv64-header.txt
+          riscv64-linux-gnu-objdump -d --disassemble=compiled_leaf evidence/dynamic-rv64.elf > evidence/rv64-leaf-disassembly.txt
+          grep -F '<rattle_failed_operator_at>' evidence/rv64-leaf-disassembly.txt
+          mkdir -p evidence/src/rv64-width-dynamic evidence/src/rv64-width-panic
+          cp rv64-width-dynamic/*.py rv64-width-dynamic/*.c evidence/src/rv64-width-dynamic/
+          cp rv64-width-panic/{specialize,verify_oracles,lower_core}.py rv64-width-panic/linux-entry.S evidence/src/rv64-width-panic/
+          printf 'candidate=%s\nsource=c8a6b7340ef854a721232bb3003eef0075fad9dc\n' "$GITHUB_SHA" > evidence/provenance
+          (cd evidence && find . -type f | LC_ALL=C sort | xargs sha256sum) > "$RUNNER_TEMP/manifest"
+          cp "$RUNNER_TEMP/manifest" evidence/manifest
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: dynamic-cross
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 15
+  physical:
+    needs: cross
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: dynamic-cross
+          path: evidence
+      - shell: bash
+        name: Execute the sealed ELF on physical RISC-V with varying parameters
+        run: |
+          set -euo pipefail
+          export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
+          cd evidence
+          sha256sum -c manifest
+          [[ "$(uname -sm)" == 'Linux riscv64' ]]
+          { uname -sm; uname -r; grep -Ei '^[[:space:]]*(uarch|isa|mmu|mvendorid|marchid|mimpid)[[:space:]]*:' /proc/cpuinfo | sort -u; for key in model compatible; do p="/sys/firmware/devicetree/base/$key"; [[ ! -r "$p" ]] || tr '\000' '\n' <"$p"; done; } > board.txt
+          if grep -Eiq 'qemu|riscv-virtio|riscv-virt machine' board.txt; then exit 1; fi
+          grep -Eiq 'thead|t-head|c910|th1520' board.txt
+          chmod 0500 dynamic-rv64.elf
+          python3 src/rv64-width-dynamic/test.py "$PWD" rv64 | tee physical-test.txt
+          python3 - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          a,b=(json.loads(Path('results-'+k+'.json').read_bytes()) for k in ('host','rv64'))
+          assert b['machine']==243 and b['sha256']==hashlib.sha256(Path('dynamic-rv64.elf').read_bytes()).hexdigest()
+          assert a['cases']==b['cases'] and len(b['cases'])==198 and a['rejected']==b['rejected'] and len(b['rejected'])==8
+          assert all(row['pass_check'] for row in b['cases'])
+          print('Exact byte/signal parity for all 198 runtime calls plus eight invalid argv controls.')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: dynamic-physical
+          path: |
+            evidence/board.txt
+            evidence/provenance
+            evidence/manifest
+            evidence/physical-test.txt
+            evidence/results-rv64.json
+          if-no-files-found: warn
+          retention-days: 15
