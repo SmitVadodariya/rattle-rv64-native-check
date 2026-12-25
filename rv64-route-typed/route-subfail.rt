@@ -1,0 +1,15 @@
+#![dialect(Rust)]
+fn checked_add(a: u64, b: u32) -> u64 {
+    a + (b as u64)
+}
+fn checked_sub(a: u64, b: u32) -> u64 {
+    a - (b as u64)
+}
+fn route(a: u64, b: u32, tag: u8) -> u64 {
+    if tag == 0 { checked_add(a, b) }
+    else if tag == 1 { checked_sub(a, b) }
+    else { b as u64 }
+}
+fn main() -> u8 {
+    if route(0x7fffffff, 0x80000000, 1) == 0x0 { 84 } else { 95 }
+}
